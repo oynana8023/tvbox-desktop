@@ -38,9 +38,11 @@ fi
 if [ ! -d .git ]; then
   git init -q
 fi
+git remote remove origin 2>/dev/null || true
+git remote add origin "https://github.com/${OWNER}/${REPO}.git"
 git add -A
 if ! git diff --cached --quiet; then
-  git commit -q -m "Release ${TAG}: TVBox Desktop ${VERSION}"
+  git -c user.name="TVBox Desktop" -c user.email="dev@tvbox-desktop.local" commit -q -m "Release ${TAG}: TVBox Desktop ${VERSION}"
 fi
 git branch -M main
 git tag -f "$TAG"

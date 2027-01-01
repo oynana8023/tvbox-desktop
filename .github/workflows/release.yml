@@ -41,8 +41,16 @@ jobs:
         shell: bash
         run: |
           TAG="${RELEASE_TAG}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
-            --title "TVBox Desktop ${TAG#v}" \
-            --generate-notes \
-            --notes-file RELEASE_NOTES.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            ASSET_COUNT="$(gh release view "$TAG" --json assets --jq '.assets | length')"
+            if [ "$ASSET_COUNT" -gt 0 ]; then
+              echo "Release $TAG already exists with $ASSET_COUNT verified asset(s); skip upload to preserve checksums."
+              exit 0
+            fi
+          else
+            gh release create "$TAG" \
+              --title "TVBox Desktop ${TAG#v}" \
+              --generate-notes \
+              --notes-file RELEASE_NOTES.md
+          fi
           gh release upload "$TAG" dist/*.exe dist/*.zip --clobber

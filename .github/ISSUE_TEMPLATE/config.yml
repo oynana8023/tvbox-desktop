@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用手册
+    url: https://github.com/oynana8023/tvbox-desktop/blob/main/docs/user-guide.md
+    about: 先看图文手册与影视源速查，再提 Issue
+  - name: 影视源与接口兼容
+    url: https://github.com/oynana8023/tvbox-desktop/blob/main/docs/sources.md
+    about: 配置格式、兼容接口与常见失败归因

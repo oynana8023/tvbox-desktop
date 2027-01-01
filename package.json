@@ -1,0 +1,118 @@
+{
+  "name": "tvbox-desktop",
+  "productName": "TVBox Desktop",
+  "version": "0.13.0",
+  "description": "兼容 TVBox / CatVod 配置格式的桌面客户端：宽松解析、进程池隔离的 JS/JAR/CSP/PY 蜘蛛运行时、应用内运行日志（一键复制/清除）、worker 崩溃自愈、本地 token 鉴权、ESLint + 一键门禁、哔哩哔哩风格界面与播放器",
+  "main": "electron/main.js",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node server/index.js",
+    "demo": "node scripts/mock-source.js",
+    "shoot": "python3 scripts/shoot.py",
+    "test:e2e": "python3 scripts/e2e-electron.py",
+    "icons": "python3 scripts/make-icons.py",
+    "pack:win": "electron-builder --win --x64",
+    "pack:mac": "electron-builder --mac",
+    "pack:linux": "electron-builder --linux",
+    "test:api": "python3 scripts/api-smoke.py",
+    "test:sources": "python3 scripts/source-smoke.py",
+    "lint": "eslint server/ electron/ web/",
+    "build:web": "python3 scripts/build-web.py"
+  },
+  "keywords": [
+    "tvbox",
+    "catvod",
+    "desktop",
+    "electron",
+    "player"
+  ],
+  "license": "MIT",
+  "build": {
+    "appId": "com.tvbox.desktop",
+    "productName": "TVBox Desktop",
+    "copyright": "Copyright © 2026 TVBox Desktop",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "server/**/*",
+      "web/**/*",
+      "build/icon.png",
+      "build/tray.png",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "server/runtime/**/*",
+      "server/http.js",
+      "server/cms.js"
+    ],
+    "compression": "maximum",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "TVBox-Desktop-${version}-portable-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "TVBox-Desktop-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TVBox Desktop",
+      "uninstallDisplayName": "TVBox Desktop ${version}",
+      "deleteAppDataOnUninstall": false,
+      "language": "2052",
+      "runAfterFinish": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.entertainment"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "AudioVideo"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.1",
+    "hls.js": "^1.7.5"
+  },
+  "author": "TVBox Desktop",
+  "copyright": "Copyright © 2026 TVBox Desktop",
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  }
+}

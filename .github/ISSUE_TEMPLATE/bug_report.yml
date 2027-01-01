@@ -1,0 +1,61 @@
+name: Bug 反馈
+description: 报告客户端缺陷或兼容性问题
+title: '[Bug] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请确认：本项目不内置任何影视源，请先区分「源站失效/风控」与「客户端缺陷」。
+        请附上应用内运行日志（设置抽屉 → 一键复制），不要粘贴 Cookie 或 Token。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      placeholder: '0.13.0'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统平台
+      options:
+        - Windows x64
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 导入方式、页面路径、点击顺序与期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 应用内运行日志
+      render: text
+      description: 设置抽屉 → 运行日志 → 复制（请脱敏订阅地址）
+    validations:
+      required: false
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 问题类别
+      options:
+        - 配置导入 / 解析
+        - 搜索 / 详情
+        - 播放 / 直播
+        - 蜘蛛运行时
+        - 界面 / 主题
+        - 打包 / 安装
+        - 其他
+    validations:
+      required: true

@@ -1,0 +1,29 @@
+{
+  "name": "实测全通直连源（搜索+详情+播放）",
+  "sites": [
+    {
+      "key": "s01",
+      "name": "🕹️淘片·采集",
+      "type": 1,
+      "api": "https://taopianapi.com/cjapi/mc/vod/json.html"
+    },
+    {
+      "key": "s02",
+      "name": "🐯虎牙采集",
+      "type": 1,
+      "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8"
+    },
+    {
+      "key": "s03",
+      "name": "40-橘猫采集",
+      "type": 1,
+      "api": "http://www.zitv.cc/api.php/provide/vod/"
+    },
+    {
+      "key": "s04",
+      "name": "🅱️非凡影集",
+      "type": 1,
+      "api": "https://api.ffzyapi.com/api.php/provide/vod/from/ffm3u8/"
+    }
+  ]
+}

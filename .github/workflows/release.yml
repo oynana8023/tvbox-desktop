@@ -31,7 +31,9 @@ jobs:
         run: npm ci
 
       - name: Build Windows packages
-        run: npm run pack:win
+        # CI 环境下 electron-builder 会尝试自动发布到 GitHub Releases 并要求 GH_TOKEN；
+        # 此处只构建产物，Release 由下一步的 gh release 统一创建与上传。
+        run: npx electron-builder --win --x64 --publish never
 
       - name: Create / update GitHub Release
         env:

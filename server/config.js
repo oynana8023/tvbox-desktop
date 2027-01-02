@@ -710,13 +710,23 @@ function stripSourceName(u) {
  * Native 老格式（数组每项即一个分组：{group, channels:[{name, urls:['http://x$源A', ...]}]}）。
  * 此前只保留 name/url，Native 格式的 channels 全部丢失，导致这类配置的直播页为空。
  */
-function normalizeLiveItem(l, i) {
+function normalizeLiveItem(l, i, configUrl = '') {
   const item = {
     name: String(l.name || l.group || `直播 ${i + 1}`),
     url: String(l.url || '').trim(),
     ua: String(l.ua || ''),
     type: l.type !== undefined && l.type !== null && l.type !== '' ? Number(l.type) : null,
   };
+  // TVBox 常见的 proxy://do=live&type=txt&ext=<Base64> redirect 包装：
+  // 在导入阶段直接还原为真实列表地址，避免直播页变成一条无法点播的伪频道
+  if (/^proxy:\/\//i.test(item.url)) {
+    const resolved = live.resolveProxyLive(item.url, configUrl);
+    if (resolved) item.url = resolved;
+  }
+  // 直播源级 EPG（XMLTV 地址，可逗号分隔多个）与台标模板
+  const epg = String(l.epg || '').trim();
+  if (epg) item.epg = epg;
+  if (l.logo) item.logo = String(l.logo);
   if (Array.isArray(l.channels)) {
     const channels = [];
     for (const ch of l.channels) {
@@ -728,7 +738,21 @@ function normalizeLiveItem(l, i) {
         .filter((u) => /^https?:\/\//i.test(u) || /^proxy:\/\//i.test(u))
         .map(stripSourceName);
       if (!urls.length) continue;
-      channels.push({ name: cname, url: urls[0], urls });
+      // 单频道 redirect 包装（{"group":"redirect","channels":[{"name":"x","urls":["proxy://do=live&..."]}]}）
+      // 实为整份直播列表的指针，提升为直播源地址并在后续展开真实频道
+      if (/^proxy:\/\/do=live/i.test(urls[0]) && !item.url) {
+        const resolved = live.resolveProxyLive(urls[0], configUrl);
+        if (resolved) item.url = resolved;
+        continue;
+      }
+      const out = { name: cname, url: urls[0], urls };
+      const tvgId = String(ch.tvgId || ch.tvg_id || '').trim();
+      const tvgName = String(ch.tvgName || ch.tvg_name || '').trim();
+      const logo = String(ch.logo || '').trim();
+      if (tvgId) out.tvgId = tvgId;
+      if (tvgName) out.tvgName = tvgName;
+      if (logo) out.logo = logo;
+      channels.push(out);
     }
     if (channels.length) item.channels = channels;
   }
@@ -805,7 +829,7 @@ function normalizeConfig(json, meta = {}) {
   const lives = livesRaw
     .map((l, i) => (typeof l === 'string' ? { name: `直播 ${i + 1}`, url: l.trim() } : l && typeof l === 'object' ? l : null))
     .filter(Boolean)
-    .map((l, i) => normalizeLiveItem(l, i));
+    .map((l, i) => normalizeLiveItem(l, i, meta.url));
 
   // 广告域名：ads 与部分配置里的 parseAds 都参与过滤
   const ads = Array.from(new Set([...strArray(json.ads), ...strArray(json.parseAds)]));
@@ -873,4 +897,4 @@ function normalizeConfig(json, meta = {}) {
   };
 }
 
-module.exports = { parseConfigText, normalizeConfig, isLiveListText, isUrlDepotText, parseLiveListText };
+module.exports = { parseConfigText, normalizeConfig, isLiveListText, isUrlDepotText };

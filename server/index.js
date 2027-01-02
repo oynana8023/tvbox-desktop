@@ -693,12 +693,52 @@ function resolveCacheSet(key, data) {
 async function resolvePlay(siteKey, rawUrl, flag) {
   const site = siteKey ? store.getSite(siteKey) : null;
   const url = String(rawUrl || '').trim();
-  if (!/^https?:\/\//i.test(url)) throw new Error('播放地址无效');
+  const isRemote = !!(site && site.kind === 'cms-json-remote');
+  if (!url) throw new Error('播放地址无效');
+  if (!isRemote && !/^https?:\/\//i.test(url)) throw new Error('播放地址无效');
+  const cfg = store.getCurrentConfig();
+
+  // type 4（SiteApi）：先调站点 play 接口（GET api?play=<id>&flag=<线路>），
+  // 返回真实播放地址与请求头；集地址可能是不透明 id，无法直接用 URL 判断
+  if (isRemote) {
+    const rk0 = `t4|${siteKey}|${flag || ''}|${url}`;
+    const hit0 = resolveCache.get(rk0);
+    if (hit0 && Date.now() - hit0.ts < RESOLVE_TTL) return hit0.data;
+    const r = await cms.playContent(site, flag, url);
+    let fmt = mediaFormatFromUrl(r.url);
+    if (!fmt && (r.parse === 0 || !/\.(php|html?|jsp|aspx?)(\?|$)/i.test(r.url))) {
+      fmt = await probeDirectMedia(r.url, 1500);
+      if (fmt) {
+        const out0 = { url: r.url, headers: r.headers || {}, parser: '站点直连', format: fmt };
+        resolveCacheSet(rk0, out0);
+        return out0;
+      }
+    }
+    if (r.parse === 0 || fmt) {
+      const out0 = { url: r.url, headers: r.headers || {}, parser: '站点直连', format: fmt || 'hls' };
+      resolveCacheSet(rk0, out0);
+      return out0;
+    }
+    // parse=1：交给订阅里的 JSON 解析器再解析一次
+    const t4List = (cfg?.parses || []).filter((p) => p.type === 1 && /^https?:\/\//i.test(p.url));
+    let t4Err = null;
+    for (const p of t4List.slice(0, 4)) {
+      try {
+        const rr = await parseJsonApi(p.url, r.url);
+        const out1 = { ...rr, headers: r.headers || {}, parser: p.name || '解析', format: mediaFormatFromUrl(rr.url) };
+        resolveCacheSet(rk0, out1);
+        return out1;
+      } catch (e) {
+        t4Err = e;
+      }
+    }
+    throw new Error(t4Err ? `解析失败：${t4Err.message}` : '该线路需要网页解析，但订阅里没有可用的 JSON 解析器');
+  }
+
   if (looksLikeDirectMedia(url)) return { url, headers: {}, parser: '', format: mediaFormatFromUrl(url) };
   const rk = `${siteKey || ''}|${flag || ''}|${String(site?.playUrl || '')}|${url}`;
   const hit = resolveCache.get(rk);
   if (hit && Date.now() - hit.ts < RESOLVE_TTL) return hit.data;
-  const cfg = store.getCurrentConfig();
   let lastErr = null;
   const runParse = async (p) => {
     try {
@@ -1277,7 +1317,9 @@ async function handleApi(req, res, u) {
     const body = method === 'POST' ? await readBody(req) : {};
     const flag = String(body.flag || q.get('flag') || '');
     const id = String(body.id || body.url || q.get('id') || q.get('url') || '').trim();
-    if (!/^https?:\/\//i.test(id)) return sendJson(res, 400, { error: '缺少合法的选集地址' });
+    const allowOpaque = site.kind === 'cms-json-remote';
+    const idOk = /^https?:\/\//i.test(id) || (allowOpaque && /^[\w.:~=?&%+\-/@]{1,512}$/.test(id));
+    if (!id || !idOk) return sendJson(res, 400, { error: '缺少合法的选集地址' });
     const cfg = store.getCurrentConfig();
     const eff = { ...site, configUrl: site.configUrl || cfg?.configUrl || cfg?.url || '' };
     const isSpider = site.kind === 'csp' || String(site.kind || '').startsWith('spider');
@@ -1292,6 +1334,25 @@ async function handleApi(req, res, u) {
     }
   }
 
+  /* --- 直播 EPG（XMLTV）：/api/live/:idx/epg?channel=频道名&tvg=tvg-id --- */
+  const epgMatch = pathname.match(/^\/api\/live\/(\d+)\/epg$/);
+  if (epgMatch && method === 'GET') {
+    const cfg = store.getCurrentConfig();
+    const item = (cfg && cfg.lives ? cfg.lives[Number(epgMatch[1])] : null) || null;
+    if (!item) return sendJson(res, 404, { ok: false, error: '直播源不存在' });
+    if (!item.epg) return sendJson(res, 404, { ok: false, error: '该直播源没有配置 EPG 节目单' });
+    try {
+      const r = await live.fetchEpg(item.epg, {
+        tvgId: q.get('tvg') || '',
+        tvgName: q.get('tvgName') || q.get('name') || '',
+        name: q.get('name') || q.get('channel') || '',
+      });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, 502, { ok: false, error: e.message || 'EPG 加载失败' });
+    }
+  }
+
   /* --- 直播 --- */
   const liveMatch = pathname.match(/^\/api\/live\/(\d+)$/);
   if (liveMatch && method === 'GET') {
@@ -1299,19 +1360,35 @@ async function handleApi(req, res, u) {
     const idx = Number(liveMatch[1]);
     const item = (cfg && cfg.lives ? cfg.lives[idx] : null) || null;
     if (!item) return sendJson(res, 404, { ok: false, error: '直播源不存在' });
+    const epgField = item.epg ? { epg: item.epg } : {};
     // Native 老格式：频道列表内联在配置里（channels），不需要网络请求
     if (Array.isArray(item.channels) && item.channels.length) {
-      const channels = item.channels.map((c) => ({ name: c.name, url: c.url, urls: c.urls || [c.url] }));
+      const channels = item.channels.map((c) => ({
+        name: c.name,
+        url: c.url,
+        urls: c.urls || [c.url],
+        ...(c.tvgId ? { tvgId: c.tvgId } : {}),
+        ...(c.tvgName ? { tvgName: c.tvgName } : {}),
+        ...(c.logo ? { logo: c.logo } : {}),
+      }));
       return sendJson(res, 200, {
         ok: true,
         name: item.name || '直播',
+        ...epgField,
         groups: [{ name: item.name || '直播', channels }],
         total: channels.length,
       });
     }
     let target = String(item.url || '').trim();
     if (/^proxy:\/\//i.test(target)) {
-      return sendJson(res, 400, { ok: false, error: '该直播源由 spider 本地代理生成列表，当前版本暂不支持，请换用其他直播源' });
+      const resolved = live.resolveProxyLive(target, cfg.url || '');
+      if (!resolved) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: '无法解析这个 proxy:// 直播代理地址（仅支持 do=live&type=txt&ext= 指向的直播列表）',
+        });
+      }
+      target = resolved;
     }
     if (target && !/^https?:\/\//i.test(target) && cfg.url) {
       try {
@@ -1324,7 +1401,7 @@ async function handleApi(req, res, u) {
         { url: target, ua: item.ua || '' },
         { fresh: q.get('refresh') === '1' }
       );
-      return sendJson(res, 200, { ok: true, name: item.name || '直播', ...data });
+      return sendJson(res, 200, { ok: true, name: item.name || '直播', ...epgField, ...data });
     } catch (e) {
       logger.error('直播', `加载失败「${item.name || ''}」: ${e.message}`);
       return sendJson(res, 502, { ok: false, error: e.message || '直播源加载失败' });

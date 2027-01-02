@@ -16,3 +16,4 @@ jar-*-error.zip
 /ui.js
 *.blockmap
 builder-debug.yml
+/build/logo-src/

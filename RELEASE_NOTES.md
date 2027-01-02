@@ -1,31 +1,26 @@
-# TVBox Desktop 0.15.0 — 全维度盘点与打磨
+# TVBox Desktop 0.16.0 — 兼容性遗留项清零与完整度 / 纯洁度盘点
 
-对 v0.14.0 做了一次跨维度自我盘点（美术审美 / UI 交互 / 底层逻辑 / 兼容性 / 代码质量 / 用户体验 / 性能 / 测试），**综合评分 9.0 / 10**。完整记录见 [docs/v0.15-audit.md](https://github.com/oynana8023/tvbox-desktop/blob/main/docs/v0.15-audit.md)。
+把 v0.15.0 登记的 6 项兼容性遗留边界全部落实，并完成项目完整度、纯洁度、代码质量的量化盘点（**综合评分 9.15 / 10**）。完整记录见 [docs/v0.16-audit.md](https://github.com/oynana8023/tvbox-desktop/blob/main/docs/v0.16-audit.md) 与 [docs/compat-audit.md](https://github.com/oynana8023/tvbox-desktop/blob/main/docs/compat-audit.md)。
 
-## 本轮改进
+## 本轮落实
 
-- **采集站原生筛选器**：读取采集站分类响应里声明的 `filters`（苹果 CMS `{key,name,value:[{n,v}]}`），支持 `class / genre` 等站内筛选键并可叠加；协议保留字（`ac / wd / t / pg / ids …`）禁止被筛选参数覆盖，值除控制字符、限长 40、最多 8 个字段；源站无声明时自动回退原有「地区 / 年份 / 排序」，不支持筛选的站点仍给出降级提示。
-- **加速代理前缀回退**：订阅地址是 `https://gh-proxy.org/https://raw.githubusercontent.com/…` 这类加速代理时，代理失败（网络错误或 HTTP ≥400）自动回退直连内层原始地址，并记一条日志；非白名单域名完全不受影响。
-- **API token 恒定时间比较**：改为 SHA-256 + `timingSafeEqual`。
-- **正式版默认关闭 F12 开发者工具**：仅源码运行或 `TVBOX_DEVTOOLS=1` 时开启。
-- **回归补齐**：单元 57/57（新增 U14a–U14d、U15a）、接口 155/155（新增 O12a–O12d）；UI 审计 13/13；Electron 实机与打包态冒烟全部通过。
+- **type 4（FongMi SiteApi）完整契约**：首页 `filter=true`、分类 `ac=detail` + `ext` 标准 / URL-safe Base64 双编码重试、按分类 ID 分组的 `filters`、不透明集 id 回传站点 `play` 接口、长 `extend` 表单 POST。
+- **`getFixUrl` 与 `ext` 筛选器**：`ext` 为网址时先取回内容（10 分钟缓存）并附带 `extend`，支持 `ext` 内的筛选器声明。
+- **直播 EPG（XMLTV / `.xml.gz`）**：`tvg-id` / 频道名匹配当前与下一档节目，`/api/live/:idx/epg` 接口，直播卡片显示「正在播」。
+- **`proxy://do=live` 直播源**：还原 Base64 或相对路径 `ext`，导入阶段自动展开 redirect 包装并拉取真实频道列表。
+- **加固 / native `.so` jar 识别**：转换前识别加固壳并给出可读原因，不再抛出难懂的反射错误。
+- **重定向语义**：301/302/303 POST→GET 并丢弃请求体，307/308 保留原方法与请求体。
 
-## 盘点结论（节选）
+## 工程卫生与验证
 
-| 维度 | 评分 | 说明 |
-| --- | ---: | --- |
-| 美术审美 | 9.0 | 令牌化双主题、对比度全部 ≥4.5、杂志封面式无图占位；未发现硬伤，按「无问题不重画」保持稳定 |
-| UI 交互 | 9.0 | UI 审计 13/13；焦点陷阱、Esc 逐层关闭、热区 ≥28px、1060 最小窗口无横向溢出 |
-| 底层逻辑 | 9.0 | 主进程 / 本地服务 / 令牌三分离；蜘蛛进程池隔离与异常保活；本轮加固鉴权与调试入口 |
-| 兼容性 | 8.5 | 本轮新增原生筛选器与代理回退；仍缺 EPG、`proxy://`、type 4 完整契约、加固 jar |
-| 代码质量 | 9.0 | ESLint 0/0；静态扫描未使用顶层函数 0；打包内容仅运行必需目录（约 15 MB） |
-| 用户体验 | 9.0 | 12+ 快捷键、失败归因与重试、测速找源、自动换源、日志一键复制 |
-| 性能 | 8.5 | 多级 TTL 缓存、搜索并发限流、海报懒加载、下一集预取、进度 5 秒节流 |
-| 测试与可回归 | 9.0 | 57 单测 + 155 接口 + 15 引擎 + 13 UI + 打包冒烟 + Electron 实机 |
+- 清理 11 处未使用模块导出；未使用函数、TODO/FIXME、动态执行、敏感令牌残留均为 0；README 42 个相对链接 0 缺失。
+- 门禁全绿：**单元 72/72 · 接口 156/156 · 引擎 15/15 · UI 13/13**；Electron 实机与打包态 worker 冒烟通过，ESLint 0 error / 0 warning。
 
 ## 安装包校验
 
 | 文件 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `TVBox-Desktop-Setup-0.15.0.exe` | 119,977,477 | `3672de4e01c25264ba23c8686ed81ba30e8c8822e0609f519d09dc6ae9e2eb26` |
-| `TVBox-Desktop-0.15.0-portable-win-x64.zip` | 148,951,345 | `6f5403a4af5e0e8757520ac04808893bfe247443b732a8e7400a1bfa13f29380` |
+| `TVBox-Desktop-Setup-0.16.0.exe` | 119,985,823 | `ff108a856399efaa6c7a571e9cdac24538a0bc011612c48cbbdba02c9855ba1b` |
+| `TVBox-Desktop-0.16.0-portable-win-x64.zip` | 148,961,708 | `ff38495b19355449fe9ac7fd78b4436d922bf8f3687dfa14cff40220cb0fe706` |
+
+已知边界：加固 jar 的实际执行（需 Android 原生模拟）、非 txt 的 `proxy://` 代理、EPG `{channel}` 动态模板、个别非标准加密 type 4 站点。

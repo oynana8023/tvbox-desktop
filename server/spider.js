@@ -230,5 +230,4 @@ module.exports = {
   runtimeStatusAsync,
   findJava: javaBridge.findJava,
   shutdown,
-  call,
 };

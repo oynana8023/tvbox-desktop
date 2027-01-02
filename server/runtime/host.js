@@ -319,4 +319,4 @@ function createHostEnv(opts = {}) {
   return { req: syncRequest, pdfh, pdfa, pd, joinUrl, local, batchFetch, console: consoleObj, getProxy, key, _debug: verbose };
 }
 
-module.exports = { createHostEnv, syncRequest, splitCurlResponses, joinUrl, pdfh, pdfa, pd, clearCache, hostStats };
+module.exports = { createHostEnv, syncRequest, splitCurlResponses, joinUrl, pd, clearCache, hostStats };

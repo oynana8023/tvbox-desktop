@@ -6,11 +6,11 @@
 
 **一个好看、好用、够稳的 TVBox / CatVod 桌面客户端**
 
-[![Version](https://img.shields.io/badge/version-0.15.0-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
+[![Version](https://img.shields.io/badge/version-0.16.0-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
 [![Electron](https://img.shields.io/badge/Electron-45-00aeec?style=for-the-badge)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8b949e?style=for-the-badge)](./package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950?style=for-the-badge)](./LICENSE)
-[![Tests](https://img.shields.io/badge/ci-57%20unit%20%2B%20155%20api%20%2B%2015%20engine-2da44e?style=for-the-badge)](./docs/ci-local.md)
+[![Tests](https://img.shields.io/badge/ci-72%20unit%20%2B%20156%20api%20%2B%2015%20engine-2da44e?style=for-the-badge)](./docs/ci-local.md)
 
 > 和 TVBox 一样，它只是一个**播放器外壳**：负责读懂配置、适配采集接口、测速换源、拦截广告、流畅播放。
 > **不内置任何影视内容，也不捆绑任何订阅源**——只导入你自己信任的合法配置。
@@ -61,12 +61,12 @@
 
 ### 1. 获取程序
 
-从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.15.0` 安装包：
+从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.16.0` 安装包：
 
 | 文件 | 说明 |
 | --- | --- |
-| `TVBox-Desktop-Setup-0.15.0.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
-| `TVBox-Desktop-0.15.0-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
+| `TVBox-Desktop-Setup-0.16.0.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
+| `TVBox-Desktop-0.16.0-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
 
 > 无需安装 Node.js。HLS / FLV 播放库与 drpy2 JS 引擎已内置；使用 `csp_*` / `.jar` 蜘蛛需要本机 JRE 8+，使用 `.py` 蜘蛛需要 Python 3 + `requests`。
 > 程序未做代码签名，Windows SmartScreen 提示时点「更多信息 → 仍要运行」。
@@ -182,18 +182,18 @@ python3 scripts/soak-test.py      # 内存与进程长跑观测
 npm run pack:win              # 打包 Windows x64（NSIS + zip）
 ```
 
-当前门禁：**单元 57/57 · 接口 155/155 · 引擎 15/15 · UI 13/13**，Electron 实机与打包版验证通过，详见 [docs/ci-local.md](docs/ci-local.md)、[docs/v0.13-self-check.md](docs/v0.13-self-check.md) 与 [docs/v0.13-recheck.md](docs/v0.13-recheck.md)。
+当前门禁：**单元 72/72 · 接口 156/156 · 引擎 15/15 · UI 13/13**，Electron 实机与打包版验证通过，详见 [docs/ci-local.md](docs/ci-local.md)、[docs/v0.13-self-check.md](docs/v0.13-self-check.md) 与 [docs/v0.13-recheck.md](docs/v0.13-recheck.md)。
 
 ---
 
-## 📦 发行版 v0.15.0
+## 📦 发行版 v0.16.0
 
 | 产物 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `TVBox-Desktop-Setup-0.15.0.exe` | 119,977,477 | `3672de4e01c25264ba23c8686ed81ba30e8c8822e0609f519d09dc6ae9e2eb26` |
-| `TVBox-Desktop-0.15.0-portable-win-x64.zip` | 148,951,345 | `6f5403a4af5e0e8757520ac04808893bfe247443b732a8e7400a1bfa13f29380` |
+| `TVBox-Desktop-Setup-0.16.0.exe` | 119,985,823 | `ff108a856399efaa6c7a571e9cdac24538a0bc011612c48cbbdba02c9855ba1b` |
+| `TVBox-Desktop-0.16.0-portable-win-x64.zip` | 148,961,708 | `ff38495b19355449fe9ac7fd78b4436d922bf8f3687dfa14cff40220cb0fe706` |
 
-v0.15.0 为全面盘点打磨版（采集站原生筛选器 / 加速代理回退 / 恒定时间鉴权 / 正式版关闭调试入口），v0.14.0 为兼容性审计版，完整变更见 [CHANGELOG.md](CHANGELOG.md)、[docs/v0.15-audit.md](docs/v0.15-audit.md) 与 [docs/compat-audit.md](docs/compat-audit.md)。
+v0.16.0 落实全部兼容性遗留边界（type 4 契约 / EPG / proxy 直播 / 加固 jar 识别 / 重定向语义）并完成完整度与纯洁度盘点，完整变更见 [CHANGELOG.md](CHANGELOG.md)、[docs/v0.16-audit.md](docs/v0.16-audit.md) 与 [docs/compat-audit.md](docs/compat-audit.md)。
 
 ---
 
@@ -205,6 +205,7 @@ v0.15.0 为全面盘点打磨版（采集站原生筛选器 / 加速代理回退
 | [docs/sources.md](docs/sources.md) | 影视源选择、导入格式与接口兼容速查 |
 | [docs/playback-and-import-fix.md](docs/playback-and-import-fix.md) | 搜索有结果无法播放、m3u 导入与停放页归因修复 |
 | [docs/source-search-diagnosis.md](docs/source-search-diagnosis.md) | 搜索失败 / 超时 / 非法 JSON 归因实测 |
+| [docs/v0.16-audit.md](docs/v0.16-audit.md) | v0.16.0 完整度、纯洁度、代码质量盘点与评分 |
 | [docs/v0.15-audit.md](docs/v0.15-audit.md) | v0.15.0 全维度盘点、评分与打磨记录 |
 | [docs/compat-audit.md](docs/compat-audit.md) | 兼容性审计、打包态盲区复盘与已实现/未实现边界 |
 | [docs/v0.13-self-check.md](docs/v0.13-self-check.md) | v0.13.0 逐行审计 30 处修复与评分 |

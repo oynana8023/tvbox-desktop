@@ -535,6 +535,8 @@
 
   function filterBarHtml(site) {
     if (!site || !String(site.kind || '').startsWith('cms')) return '';
+    // type 4（SiteApi）的筛选器按分类声明：没拿到声明前不显示通用的地区/年份条，避免发无效筛选
+    if (site.kind === 'cms-json-remote' && !(S.siteFilters || []).length) return '';
     if (siteFilterBlocked(site.key)) {
       return `<div class="filter-note">${icon('filter')} 这个信源不支持按条件筛选，已显示全部内容。</div>`;
     }
@@ -1030,7 +1032,43 @@
     }
   }
 
+  function fmtClock(ts) {
+    const d = new Date(Number(ts));
+    if (!Number.isFinite(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  /** 若直播源配置了 EPG（XMLTV），点选频道时顺带取该频道的当前节目（失败静默，不打扰播放） */
+  function maybeLoadEpg(source, ch) {
+    const data = S.live.data;
+    if (!data || !data.epg || S.live.loadedIndex !== source.index) return;
+    if (!S.live.epg) S.live.epg = {};
+    const key = `${source.index}|${ch.name}`;
+    const hit = S.live.epg[key];
+    if (hit && (hit.pending || Date.now() - hit.ts < 5 * 60e3)) return;
+    S.live.epg[key] = { text: hit ? hit.text : '', ts: hit ? hit.ts : 0, pending: true };
+    const qs = new URLSearchParams({ name: ch.name });
+    if (ch.tvgId) qs.set('tvg', ch.tvgId);
+    api(`/api/live/${source.index}/epg?${qs.toString()}`)
+      .then((r) => {
+        let text = '';
+        if (r && r.matched && r.current) {
+          const cur = r.current;
+          const range = cur.start && cur.stop ? ` ${fmtClock(cur.start)}–${fmtClock(cur.stop)}` : '';
+          text = `${cur.title}${range}`;
+        }
+        S.live.epg[key] = { text, ts: Date.now() };
+        const card = $$('.ch-card').find((x) => x.dataset.name === ch.name);
+        const slot = card && card.querySelector('.ch-epg');
+        if (slot) slot.textContent = text ? `正在播：${text}` : '';
+      })
+      .catch(() => {
+        S.live.epg[key] = { text: '', ts: Date.now() };
+      });
+  }
+
   function playLiveChannel(source, ch, groupName) {
+    maybeLoadEpg(source, ch);
     const detail = {
       site: 'live',
       siteName: '直播',
@@ -1132,13 +1170,16 @@
                  </div>
                  <div class="live-grid" id="live-grid">
                    ${shown
-                     .map(
-                       (c, i) => `<button class="ch-card" data-i="${i}" title="播放「${esc(c.name)}」">
+                     .map((c, i) => {
+                       const e = S.live.epg && S.live.epg[`${activeSrc.index}|${c.name}`];
+                       const epgLine = e && e.text ? `正在播：${e.text}` : '';
+                       return `<button class="ch-card" data-i="${i}" data-name="${esc(c.name)}" title="播放「${esc(c.name)}」">
                          <span class="ch-play">${icon('play')}</span>
                          <span class="ch-name">${esc(c.name)}</span>
                          <span class="ch-sub">${esc(c.group || '直播')}</span>
-                       </button>`
-                     )
+                         <span class="ch-epg">${esc(epgLine)}</span>
+                       </button>`;
+                     })
                      .join('')}
                  </div>
                  ${

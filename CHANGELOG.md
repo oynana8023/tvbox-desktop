@@ -1,5 +1,26 @@
 # 更新日志
 
+## v0.16.0 — 兼容性遗留项清零、项目完整度与纯洁度盘点
+
+把上一版登记的 6 项兼容边界全部落实，并完成完整度、纯洁度、代码质量三维盘点，综合评分 9.15 / 10。详见 [docs/v0.16-audit.md](docs/v0.16-audit.md) 与 [docs/compat-audit.md](docs/compat-audit.md)。
+
+### 新增与修复
+
+- **type 4（FongMi SiteApi）契约**：首页 `filter=true`，分类 `ac=detail` + `ext=Base64(JSON)`（标准 / URL-safe 双编码重试），`filters` 按分类 ID 分组读取，不透明集 id 回传给站点 `play` 接口解析，长 `extend` 自动改用表单 POST。
+- **`getFixUrl` 与 `ext` 筛选器**：type 0/1 的 `ext` 为网址时先取回内容（10 分钟缓存）并附带 `extend`，同时支持 `ext` 内的筛选器声明。
+- **直播 EPG（XMLTV / `.xml.gz`）**：保留 `epg` 字段，`tvg-id` / 频道名归一匹配当前与下一档节目，新增 `/api/live/:idx/epg` 接口与直播卡片「正在播」展示。
+- **`proxy://do=live` 直播源**：还原 Base64（含 URL-safe、无 padding）或相对路径 `ext`，导入阶段自动展开 redirect 包装并拉取真实频道列表；非法地址给出明确归因。
+- **加固 / native `.so` jar 识别**：按中央目录条目与 stub 标记识别 360 / 腾讯 / 阿里 / 百度等加固壳与原生库，转换前直接给出可读原因，不再抛出难懂的反射错误。
+- **重定向语义**：301/302/303 跟随 POST 时转 GET 并丢弃请求体；307/308 保留原方法与请求体。
+- **完整度与纯洁度**：清理 11 处未使用模块导出，`.gitignore` 排除 `build/logo-src/` 构建源图（本地保留）；单测 72/72（新增 U16–U20）、接口 156/156（新增 L6b）、引擎 15/15、UI 13/13、Electron 实机全绿。
+
+### 产物校验
+
+| 文件 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `TVBox-Desktop-Setup-0.16.0.exe` | 119,985,823 | `ff108a856399efaa6c7a571e9cdac24538a0bc011612c48cbbdba02c9855ba1b` |
+| `TVBox-Desktop-0.16.0-portable-win-x64.zip` | 148,961,708 | `ff38495b19355449fe9ac7fd78b4436d922bf8f3687dfa14cff40220cb0fe706` |
+
 ## v0.15.0 — 全面盘点评分与打磨：采集站原生筛选器、加速代理回退、工程卫生
 
 跨维度盘点（美术审美 / UI / 底层逻辑 / 兼容性 / 代码质量 / 体验 / 性能 / 测试）并落地可修项，综合评分 9.0 / 10。详见 [docs/v0.15-audit.md](docs/v0.15-audit.md)。

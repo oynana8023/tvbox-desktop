@@ -439,8 +439,6 @@ module.exports = {
   search,
   detail,
   resolvePlayEpisode,
-  getInstance,
-  resolveRef,
   clearInstances,
   clearCaches,
   runtimeStatus,

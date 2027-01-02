@@ -76,6 +76,105 @@ function d2jJar() {
   return fs.readdirSync(dir).filter((f) => f.endsWith('.jar')).map((f) => path.join(dir, f)).join(path.delimiter);
 }
 
+/* ---------------- 加固 / native 库识别 ----------------
+ * 桌面端 JVM 无法执行 Android 加固壳（360、乐固、梆梆等）与依赖 .so 的代码路径。
+ * 这里不尝试执行，只做「识别 + 讲清楚为什么不能播」：已知壳名直接给出明确原因，
+ * 普通含 .so 的 JAR 仍尝试运行，失败时在错误里补充原生库提示。 */
+
+const PACKER_MARKERS = [
+  { name: '360 加固', re: /(^|\/)(libjiagu[^/]*|libjgdtc[^/]*)\.so$/i, bytes: ['com/stub/StubApp', 'Lcom/stub/StubApp;', 'com/qihoo/util/StubApp'] },
+  { name: '腾讯乐固', re: /(^|\/)(libshell[^/]*|libtosprotection[^/]*)\.so$/i, bytes: ['com/tencent/StubShell', 'com.tencent.StubShell'] },
+  { name: '阿里加固', re: /(^|\/)(libmobisec[^/]*|libalisec[^/]*)\.so$/i, bytes: ['com/ali/mobisecenhance', 'com.taobao.wireless.security'] },
+  { name: '百度加固', re: /(^|\/)(libbaiduprotect[^/]*|libpgs[^/]+)\.so$/i, bytes: ['com/baidu/protect'] },
+  { name: '网易易盾', re: /(^|\/)(libnesec[^/]*)\.so$/i, bytes: ['com/netease/nis/wrapper'] },
+  { name: '第三方加固壳', re: /(^|\/)(libDexHelper[^/]*|libSecShell[^/]*|libnqshield[^/]*|libkwscmm[^/]*|libprotectClass[^/]*|libapkprotect[^/]*|libddog[^/]*)\.so$/i, bytes: ['com/secneo/apkwrapper', 's/h/e/l/l/S'] },
+];
+
+/** 从 zip 的中央目录读出条目名（不依赖第三方解压库，纯按结构解析） */
+function readZipEntryNames(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) return [];
+  let eocd = -1;
+  const min = Math.max(0, buf.length - 22 - 0xffff);
+  for (let i = buf.length - 22; i >= min; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return [];
+  const count = buf.readUInt16LE(eocd + 10);
+  const offset = buf.readUInt32LE(eocd + 16);
+  if (offset === 0xffffffff || count === 0xffff) return []; // ZIP64 罕见，交给魔数/后续提示
+  const names = [];
+  let p = offset;
+  for (let n = 0; n < count && p + 46 <= buf.length; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    if (p + 46 + nameLen > buf.length) break;
+    names.push(buf.toString('utf8', p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return names;
+}
+
+/** 纯函数版本：按条目名判断是否含加固壳 / Android 原生库（供单测直接使用） */
+function classifyJarEntries(names) {
+  const list = Array.isArray(names) ? names.map(String) : [];
+  const nativeLibs = [];
+  let packer = '';
+  for (const n of list) {
+    const base = (n.split('/').pop() || '').trim();
+    if (!/\.so$/i.test(base)) continue;
+    let isPackerLib = false;
+    for (const p of PACKER_MARKERS) {
+      if (p.re.test(n)) {
+        packer = packer || p.name;
+        isPackerLib = true;
+        break;
+      }
+    }
+    if ((isPackerLib || /^lib\/[^/]+\/[^/]+\.so$/i.test(n)) && !nativeLibs.includes(base)) nativeLibs.push(base);
+  }
+  return { entries: list.length, nativeLibs: nativeLibs.slice(0, 8), packer };
+}
+
+function inspectJarBuffer(buf) {
+  const meta = classifyJarEntries(readZipEntryNames(buf));
+  if (!meta.packer && Buffer.isBuffer(buf)) {
+    // 加固壳的 stub 类名藏在 classes.dex 的字符串表里，按 ascii 字节找标记
+    const latin = buf.toString('latin1');
+    for (const p of PACKER_MARKERS) {
+      if (p.bytes.some((b) => latin.includes(b))) {
+        meta.packer = p.name;
+        break;
+      }
+    }
+  }
+  return meta;
+}
+
+const jarInspectCache = new Map();
+const jarMetaByPath = new Map();
+function inspectJarFile(file) {
+  try {
+    const st = fs.statSync(file);
+    const sig = `${st.size}|${st.mtimeMs}`;
+    const hit = jarInspectCache.get(file);
+    if (hit && hit.sig === sig) return hit.meta;
+    const meta = inspectJarBuffer(fs.readFileSync(file));
+    if (jarInspectCache.size >= 30) jarInspectCache.delete(jarInspectCache.keys().next().value);
+    jarInspectCache.set(file, { sig, meta });
+    return meta;
+  } catch (_) {
+    return { entries: 0, nativeLibs: [], packer: '' };
+  }
+}
+
+function jarNativeHint(file) {
+  const meta = jarMetaByPath.get(file) || inspectJarFile(file);
+  if (!meta || !meta.nativeLibs.length) return '';
+  return `（该 JAR 含 Android 原生库：${meta.nativeLibs.slice(0, 2).join('、')}，可能依赖 Android 运行时，桌面 JVM 无法加载）`;
+}
+
 function ensureDirs() {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 }
@@ -144,8 +243,22 @@ async function ensureJar(rawUrl) {
     throw new Error('spider.jar 路径无效: ' + clean);
   }
 
+  // 加固包识别：已知加固壳的 JAR 在桌面 JVM 无法运行，提前给出明确原因而不是抛出难懂的反射错误
+  const srcMeta = inspectJarFile(srcPath);
+  jarMetaByPath.set(srcPath, srcMeta);
+  if (srcMeta.packer) {
+    throw new Error(
+      `该蜘蛛 JAR 为加固包（检测到 ${srcMeta.packer}` +
+      `${srcMeta.nativeLibs.length ? '，含 ' + srcMeta.nativeLibs.slice(0, 2).join('、') : ''}），依赖 Android 运行时，桌面 JVM 无法加载；` +
+      '请换用未加固的 JAR 或更换信源'
+    );
+  }
+
   if (!isDexJar(srcPath)) return srcPath; // 已是标准 JVM jar
-  if (fs.existsSync(jvmPath) && fs.statSync(jvmPath).size > 100) return jvmPath;
+  if (fs.existsSync(jvmPath) && fs.statSync(jvmPath).size > 100) {
+    jarMetaByPath.set(jvmPath, srcMeta);
+    return jvmPath;
+  }
 
   const java = findJava();
   if (!java) throw new Error('该源需要 Java 运行时来加载 spider.jar，请先安装 JRE 8 或更高版本');
@@ -157,8 +270,12 @@ async function ensureJar(rawUrl) {
     maxBuffer: 4 * 1024 * 1024,
   });
   if (res.status !== 0 || !fs.existsSync(jvmPath)) {
-    throw new Error('spider.jar 转换失败: ' + (res.stderr || res.stdout || '').slice(0, 300));
+    const hint = srcMeta.nativeLibs.length
+      ? `（该 JAR 含 Android 原生库：${srcMeta.nativeLibs.slice(0, 2).join('、')}，转换后也可能无法在桌面 JVM 运行）`
+      : '';
+    throw new Error('spider.jar 转换失败: ' + (res.stderr || res.stdout || '').slice(0, 300) + hint);
   }
+  jarMetaByPath.set(jvmPath, srcMeta);
   return jvmPath;
 }
 
@@ -210,17 +327,18 @@ async function callJar(jarUrl, api, ext, siteKey, action, args = []) {
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
   });
-  if (res.error) throw new Error('JAR 蜘蛛执行失败: ' + (res.error.code === 'ETIMEDOUT' ? '执行超时（30 秒）' : res.error.message));
+  const hint = jarNativeHint(jvmJar);
+  if (res.error) throw new Error('JAR 蜘蛛执行失败: ' + (res.error.code === 'ETIMEDOUT' ? '执行超时（30 秒）' : res.error.message) + hint);
   const out = String(res.stdout || '');
   const s = out.indexOf('__TVBOX_BRIDGE_START__');
   const e = out.indexOf('__TVBOX_BRIDGE_END__');
   if (s < 0 || e < 0) {
-    throw new Error('JAR 蜘蛛执行失败: ' + (res.stderr || out || '').slice(0, 300));
+    throw new Error('JAR 蜘蛛执行失败: ' + (res.stderr || out || '').slice(0, 300) + hint);
   }
   const text = out.slice(s + '__TVBOX_BRIDGE_START__'.length, e).trim();
   let data;
-  try { data = JSON.parse(text); } catch (_) { throw new Error('JAR 蜘蛛返回非 JSON: ' + text.slice(0, 300)); }
-  if (data && data.error) throw new Error(`JAR 蜘蛛错误：${data.error}`);
+  try { data = JSON.parse(text); } catch (_) { throw new Error('JAR 蜘蛛返回非 JSON: ' + text.slice(0, 300) + hint); }
+  if (data && data.error) throw new Error(`JAR 蜘蛛错误：${data.error}${hint}`);
   if (typeof data === 'string') {
     try { return JSON.parse(data); } catch (_) { return {}; }
   }
@@ -263,4 +381,14 @@ async function callPython(pyUrl, ext, siteKey, action, args = []) {
   return data || {};
 }
 
-module.exports = { findJava, findPython, ensureJar, callJar, callPython, runtimeStatus, splitJarSpec, verifyFile, CACHE_DIR };
+module.exports = {
+  findJava,
+  ensureJar,
+  callJar,
+  callPython,
+  runtimeStatus,
+  splitJarSpec,
+  inspectJarFile,
+  inspectJarBuffer,
+  classifyJarEntries,
+};

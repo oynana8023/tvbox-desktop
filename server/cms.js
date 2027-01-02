@@ -43,9 +43,95 @@ function requestHeaders(site) {
   return headers;
 }
 
+/* 站点 ext 为网址时先取回内容（TVBox 的 getFixUrl 行为）；按网址缓存 10 分钟 */
+const extCache = new Map();
+const EXT_TTL = 10 * 60 * 1000;
+
+async function resolveExt(site, timeout = 10000) {
+  const raw = String((site && site.ext) || '').trim();
+  if (!/^https?:\/\//i.test(raw)) return raw;
+  const hit = extCache.get(raw);
+  if (hit && Date.now() - hit.ts < EXT_TTL) return hit.text;
+  const res = await requestText(raw, { timeout: siteTimeout(site, timeout) });
+  if (res.status >= 400) throw new Error(`站点扩展配置拉取失败：HTTP ${res.status}`);
+  const text = String(res.text || '').trim();
+  if (!text) return raw;
+  if (extCache.size >= 40) extCache.delete(extCache.keys().next().value);
+  extCache.set(raw, { ts: Date.now(), text });
+  return text;
+}
+
+/** 筛选条件编码：type 4 的 ext 参数（标准 Base64 / URL-safe Base64 两种写法） */
+function encodeExtFilters(filters, variant = 'std') {
+  const json = JSON.stringify(filters && typeof filters === 'object' ? filters : {});
+  let b64 = Buffer.from(json, 'utf8').toString('base64');
+  if (variant === 'urlsafe') b64 = b64.replace(/\+/g, '-').replace(/\//g, '_');
+  return b64;
+}
+
+/** 部分配置把筛选器声明写在 ext（或其指向的网址内容）里：数组或 {filters:[...]} */
+function parseExtFilters(extText, typeId = '') {
+  const s = String(extText || '').trim();
+  if (!s || !/^[{[]/.test(s)) return [];
+  let j;
+  try { j = JSON.parse(s); } catch (_) { return []; }
+  if (Array.isArray(j)) return normalizeFilters(j, typeId);
+  if (j && typeof j === 'object') {
+    if (Array.isArray(j.filters)) return normalizeFilters(j.filters, typeId);
+    if (Array.isArray(j.filter)) return normalizeFilters(j.filter, typeId);
+  }
+  return [];
+}
+
+async function extFiltersFor(site, typeId = '') {
+  const raw = String((site && site.ext) || '').trim();
+  if (!raw) return [];
+  let text = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try { text = await resolveExt(site); } catch (_) { return []; }
+  }
+  return parseExtFilters(text, typeId);
+}
+
 async function requestApi(site, query, timeout = 12000) {
-  const url = buildUrl(site, query);
-  const res = await requestText(url, { headers: requestHeaders(site), timeout: siteTimeout(site, timeout) });
+  const isRemote = site.kind === 'cms-json-remote';
+  const params = { ...(query || {}) };
+  const rawExt = String(site.ext || '').trim();
+  if (isRemote) {
+    // type 4（FongMi SiteApi）：每次请求都带 extend = 站点扩展（网址先取回内容）
+    const extText = await resolveExt(site, timeout);
+    if (extText) params.extend = extText;
+  } else if (/^https?:\/\//i.test(rawExt)) {
+    // type 0/1 的 ext 是网址时同样先取回内容再附带（getFixUrl）
+    const extText = await resolveExt(site, timeout);
+    if (extText) params.extend = extText;
+  }
+  const optBase = { headers: requestHeaders(site), timeout: siteTimeout(site, timeout) };
+  // 扩展配置过长时改用表单 POST（SiteApi：extend.length > 1000 走 POST）
+  if (isRemote && String(params.extend || '').length > 1000) {
+    const body = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null || v === '') continue;
+      body.set(k, String(v));
+    }
+    const form = body.toString();
+    const api = String(site.api || '').trim();
+    let apiUrl;
+    try { apiUrl = new URL(api).toString(); } catch (_) { throw new Error('站点 api 地址无效: ' + api); }
+    const res = await requestText(apiUrl, {
+      ...optBase,
+      method: 'POST',
+      headers: {
+        ...optBase.headers,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'Content-Length': Buffer.byteLength(form),
+      },
+      body: form,
+    });
+    if (res.status >= 400) throw new Error(`站点返回 HTTP ${res.status}`);
+    return res.text;
+  }
+  const res = await requestText(buildUrl(site, params), optBase);
   if (res.status >= 400) throw new Error(`站点返回 HTTP ${res.status}`);
   return res.text;
 }
@@ -109,13 +195,22 @@ function normalizeVod(v, site) {
   };
 }
 
-function normalizePlayUrl(site, raw) {
-  // 播放地址只接受 http(s)，过滤 javascript: 等异常值
+function normalizePlayUrl(site, raw, allowOpaque = false) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  // type 4（SiteApi）的剧集可能是「不透明 id」（原样回传给站点 play 接口），只保留安全字符
+  if (allowOpaque && !s.startsWith('//')) {
+    const opaque = /^(?:play|vod|episode|ep|id):/i.test(s) || !/^[a-z][a-z0-9+.-]*:/i.test(s);
+    if (opaque && /^[\w.:~=?&%+\-/@]{1,512}$/.test(s)) return s;
+  }
+  // 其余情况只接受可解析为 http(s) 的地址，过滤 javascript: 等异常值
   const u = absUrl(site, raw);
   return /^https?:\/\//i.test(u) ? u : '';
 }
 
 function splitPlayUrls(v, site) {
+  const allowOpaque = !!(site && site.kind === 'cms-json-remote');
   const froms = String(v.vod_play_from ?? v.play_from ?? '').split('$$$');
   const urls = String(v.vod_play_url ?? v.play_url ?? v.playUrl ?? '').split('$$$');
   const sources = [];
@@ -127,10 +222,10 @@ function splitPlayUrls(v, site) {
       .map((seg, idx) => {
         const pos = seg.indexOf('$');
         if (pos === -1) {
-          return { name: `第${idx + 1}集`, url: normalizePlayUrl(site, seg) };
+          return { name: `第${idx + 1}集`, url: normalizePlayUrl(site, seg, allowOpaque) };
         }
         const name = cleanText(seg.slice(0, pos)) || `第${idx + 1}集`;
-        const url = normalizePlayUrl(site, seg.slice(pos + 1));
+        const url = normalizePlayUrl(site, seg.slice(pos + 1), allowOpaque);
         return { name, url };
       })
       .filter((e) => e.url);
@@ -202,7 +297,7 @@ function parseXmlDocument(text) {
 
 /* ---------------- JSON（type 1 / 4） ---------------- */
 
-function parseJsonDocument(text) {
+function parseJsonPayload(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '').trim();
   // 采集站常用 18~19 位雪花 ID，JSON.parse 会按 IEEE754 丢精度
   // （644325035619647976 → 644325035619648000），导致详情 ids= 查不到影片。
@@ -224,6 +319,11 @@ function parseJsonDocument(text) {
   for (let i = 0; i < 2 && payload && typeof payload === 'object' && payload.data && typeof payload.data === 'object'; i++) {
     payload = payload.data;
   }
+  return { data, payload };
+}
+
+function parseJsonDocument(text, typeId = '') {
+  const { data, payload } = parseJsonPayload(text);
   // {"code":1,"data":[...]} 这种把 list 直接放在 data 里的写法
   const rawClasses = payload.class || data.class || [];
   const classes = (Array.isArray(rawClasses) ? rawClasses : []).map((c) => ({
@@ -237,19 +337,32 @@ function parseJsonDocument(text) {
   const videos = Array.isArray(list) ? list : list && typeof list === 'object' ? [list] : [];
   return {
     classes,
-    filters: normalizeFilters(rawFilters),
+    filters: normalizeFilters(rawFilters, typeId),
     videos,
     page: Number(payload.page || data.page || 1),
     pagecount: Number(payload.pagecount || data.pagecount || 1),
   };
 }
 
-/** 采集站声明的筛选器（苹果 CMS：{key,name,value:[{n,v}]}）→ 归一为有限长度的安全结构 */
-function normalizeFilters(raw) {
-  if (!Array.isArray(raw)) return [];
+/** 采集站声明的筛选器（苹果 CMS：{key,name,value:[{n,v}]}）→ 归一为有限长度的安全结构
+ *  type 4 / 蜘蛛结果里的 filters 是按分类 id 分组的地图：{ "1": [...] , "2": [...] }，按当前分类取对应声明 */
+function normalizeFilters(raw, typeId = '') {
+  let list = raw;
+  if (!Array.isArray(raw)) {
+    list = [];
+    if (raw && typeof raw === 'object') {
+      const id = String(typeId == null ? '' : typeId);
+      if (id && Array.isArray(raw[id])) list = raw[id];
+      else {
+        const arrays = Object.keys(raw).filter((k) => Array.isArray(raw[k]));
+        list = arrays.length === 1 ? raw[arrays[0]] : [];
+      }
+    }
+  }
+  if (!Array.isArray(list)) return [];
   const out = [];
   const seen = new Set();
-  for (const f of raw.slice(0, 16)) {
+  for (const f of list.slice(0, 16)) {
     if (!f || typeof f !== 'object') continue;
     const key = String(f.key ?? '').trim();
     if (!key || key.length > 24 || !FILTER_KEY_RE.test(key) || RESERVED_QUERY.has(key.toLowerCase()) || seen.has(key)) continue;
@@ -275,9 +388,9 @@ function isXml(text) {
   return /^\s*<\?xml|^\s*<rss/i.test(text);
 }
 
-function parseDocument(site, text) {
+function parseDocument(site, text, typeId = '') {
   if (site.kind === 'cms-xml' || isXml(text)) return parseXmlDocument(text);
-  return parseJsonDocument(text);
+  return parseJsonDocument(text, typeId);
 }
 
 /* 分类列表单独缓存：CMS 的 ac=videolist 通常不返回 class，需要 ac=list */
@@ -379,26 +492,32 @@ async function getClasses(site, timeout) {
 
 /** 站点首页/分类：返回分类与第一页数据；videolist 已带分类时不再多打一次 ac=list */
 async function fetchHome(site) {
-  const ck = `home|${site.key}|${site.api}`;
+  const isRemote = site.kind === 'cms-json-remote';
+  const ck = `home|${site.key}|${site.api}|${site.kind || ''}`;
   const cached = resultCacheGet(ck);
   if (cached) return cached;
   const timeout = siteTimeout(site, 12000);
-  const text = await requestApi(site, { ac: 'videolist', pg: 1 }, timeout);
+  // type 4（SiteApi）首页固定请求 filter=true；type 0/1 走 ac=videolist
+  const text = await requestApi(site, isRemote ? { filter: 'true' } : { ac: 'videolist', pg: 1 }, timeout);
   const doc = parseDocument(site, text);
   const classes = doc.classes.length ? doc.classes : await getClasses(site, timeout);
-  const out = {
-    classes,
-    filters: doc.filters || [],
-    videos: doc.videos.map((v) => normalizeVod(v, site)),
-    page: doc.page,
-    pagecount: doc.pagecount,
-  };
+  let videos = doc.videos.map((v) => normalizeVod(v, site));
+  let filters = doc.filters || [];
+  if (!filters.length) filters = await extFiltersFor(site);
+  // type 4 的首页响应常常只声明分类与筛选器、不带片单：取第一个分类补一页，避免首页空白
+  if (!videos.length && isRemote && classes.length) {
+    try {
+      const first = await fetchCategory(site, classes[0].type_id, 1, {});
+      videos = first.videos || [];
+    } catch (_) {}
+  }
+  const out = { classes, filters, videos, page: doc.page, pagecount: doc.pagecount };
   resultCacheSet(ck, out);
   return out;
 }
 
-function normalizeCategory(site, text) {
-  const doc = parseDocument(site, text);
+function normalizeCategory(site, text, typeId = '') {
+  const doc = parseDocument(site, text, typeId);
   return {
     classes: doc.classes,
     filters: doc.filters || [],
@@ -406,6 +525,33 @@ function normalizeCategory(site, text) {
     page: doc.page,
     pagecount: doc.pagecount,
   };
+}
+
+/** 按站点类型构造分类请求：type 4 用 Base64(JSON) 的 ext 参数；type 1 额外附 f=JSON */
+async function requestCategoryText(site, t, page, filters) {
+  if (site.kind === 'cms-json-remote') {
+    const q = { ac: 'detail', t, pg: page, ext: encodeExtFilters(filters, 'std') };
+    try {
+      return await requestApi(site, q);
+    } catch (e) {
+      // 少数 type 4 服务端按 URL-safe Base64 解码筛选值：失败后换一种编码重试一次
+      if (!Object.keys(filters || {}).length) throw e;
+      return requestApi(site, { ...q, ext: encodeExtFilters(filters, 'urlsafe') });
+    }
+  }
+  const q = { ac: 'videolist', t, pg: page, ...filters };
+  // FongMi 对 type 1 会把当前筛选 JSON 放进 f 参数；同时保留扁平键，兼容只认键名的采集站
+  if (site.kind === 'cms-json' && Object.keys(filters || {}).length) q.f = JSON.stringify(filters);
+  return requestApi(site, q);
+}
+
+async function categoryData(site, t, text) {
+  const data = normalizeCategory(site, text, t);
+  if (!data.filters.length) {
+    const ef = await extFiltersFor(site, t);
+    if (ef.length) data.filters = ef;
+  }
+  return data;
 }
 
 /**
@@ -417,13 +563,13 @@ async function fetchCategory(site, t, pg = 1, rawFilters = {}) {
   const page = Math.max(1, Math.min(9999, Math.floor(Number(pg)) || 1));
   const filters = cleanFilters(rawFilters);
   const fk = filterKey(filters);
-  const baseKey = `${site.key}|${site.api}|${t}|${page}|`;
+  const baseKey = `${site.key}|${site.api}|${site.kind || ''}|${t}|${page}|`;
   const ck = `${baseKey}${fk}`;
   const cached = resultCacheGet(ck);
   if (cached) return cached;
 
   if (!fk) {
-    const data = normalizeCategory(site, await requestApi(site, { ac: 'videolist', t, pg: page }));
+    const data = await categoryData(site, t, await requestCategoryText(site, t, page, {}));
     resultCacheSet(ck, data);
     return data;
   }
@@ -431,7 +577,7 @@ async function fetchCategory(site, t, pg = 1, rawFilters = {}) {
   // 只有排序变化时不做能力判断（排序是否生效不能靠「结果集合是否一样」来判断）
   const structural = Object.keys(filters).some((k) => k !== 'order');
   if (!structural) {
-    const data = normalizeCategory(site, await requestApi(site, { ac: 'videolist', t, pg: page, ...filters }));
+    const data = await categoryData(site, t, await requestCategoryText(site, t, page, filters));
     data.filter = { queried: true, supported: null };
     resultCacheSet(ck, data);
     return data;
@@ -440,9 +586,9 @@ async function fetchCategory(site, t, pg = 1, rawFilters = {}) {
   const baseCached = resultCacheGet(baseKey);
   const basePromise = baseCached
     ? Promise.resolve(baseCached)
-    : requestApi(site, { ac: 'videolist', t, pg: page }).then((txt) => normalizeCategory(site, txt));
+    : requestCategoryText(site, t, page, {}).then((txt) => categoryData(site, t, txt));
   const [fr, br] = await Promise.allSettled([
-    requestApi(site, { ac: 'videolist', t, pg: page, ...filters }).then((txt) => normalizeCategory(site, txt)),
+    requestCategoryText(site, t, page, filters).then((txt) => categoryData(site, t, txt)),
     basePromise,
   ]);
 
@@ -483,7 +629,8 @@ async function search(site, wd) {
   }
   let text;
   try {
-    text = await requestApi(site, { ac: 'videolist', wd, pg: 1 });
+    const query = site.kind === 'cms-json-remote' ? { wd, quick: 'false' } : { ac: 'videolist', wd, pg: 1 };
+    text = await requestApi(site, query);
   } catch (e) {
     if (/HTTP 403/.test(e.message)) throw new Error('站点返回 HTTP 403（源站风控，禁止访问）');
     throw e;
@@ -512,7 +659,8 @@ async function search(site, wd) {
 }
 
 async function detail(site, id) {
-  const text = await requestApi(site, { ac: 'videolist', ids: id });
+  const query = site.kind === 'cms-json-remote' ? { ac: 'detail', ids: id } : { ac: 'videolist', ids: id };
+  const text = await requestApi(site, query);
   const doc = parseDocument(site, text);
   const raw = doc.videos && doc.videos[0];
   if (!raw) throw new Error('站点未返回详情');
@@ -533,10 +681,37 @@ async function detail(site, id) {
   return { ...v, sources };
 }
 
+/**
+ * type 4（SiteApi）播放接口：GET api?play=<集地址/不透明 id>&flag=<线路>&extend=<扩展>
+ * 返回 JSON：{ parse: 0|1, url, header, flag }
+ */
+async function playContent(site, flag, id) {
+  const text = await requestApi(site, { play: id, flag: flag || '' });
+  const { payload } = parseJsonPayload(text);
+  const obj = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  const rawUrl = String(obj.url || obj.playUrl || obj.play_url || '').trim();
+  if (!rawUrl) throw new Error('站点播放接口未返回播放地址');
+  const url = absUrl(site, rawUrl);
+  if (!/^https?:\/\//i.test(url)) throw new Error('站点播放接口返回的地址无效');
+  const headers = {};
+  const rawHdr = obj.header || obj.headers;
+  if (rawHdr && typeof rawHdr === 'object') {
+    for (const [k, v] of Object.entries(rawHdr)) {
+      const name = String(k).replace(/[^\w-]/g, '');
+      const val = String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').trim().slice(0, 2048);
+      if (name && val) headers[name] = val;
+    }
+  }
+  if (/^https?:\/\//i.test(String(obj.referer || ''))) headers.Referer = String(obj.referer);
+  const parse = obj.parse === undefined || obj.parse === null || obj.parse === '' ? null : Number(obj.parse);
+  return { url, headers, parse: Number.isFinite(parse) ? parse : null, flag: String(obj.flag || flag || '') };
+}
+
 function clearCaches() {
   classCache.clear();
   resultCache.clear();
   searchSupport.clear();
+  extCache.clear();
 }
 
 module.exports = {
@@ -544,6 +719,7 @@ module.exports = {
   fetchCategory,
   search,
   detail,
+  playContent,
   buildUrl,
   clearCaches,
   cleanFilters,
@@ -552,4 +728,6 @@ module.exports = {
   splitPlayUrls,
   cleanText,
   parseDocument,
+  encodeExtFilters,
+  parseExtFilters,
 };

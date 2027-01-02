@@ -112,6 +112,19 @@ function startTestServer() {
         res.writeHead(302, { location: 'http://[::1' });
         return res.end();
       }
+      if (req.url === '/echo-method') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ method: req.method, body }));
+        });
+        return;
+      }
+      if (req.url === '/redir-302' || req.url === '/redir-307') {
+        res.writeHead(req.url === '/redir-302' ? 302 : 307, { location: '/echo-method' });
+        return res.end();
+      }
       if (req.url === '/cors-token') {
         res.writeHead(200, {
           'access-control-allow-origin': 'null',
@@ -648,6 +661,183 @@ async function main() {
     eq(httpMod.unwrapProxyUrl('http://127.0.0.1:8080/https://a.example/b'), '');
     eq(httpMod.unwrapProxyUrl(''), '');
     eq(httpMod.unwrapProxyUrl(null), '');
+  });
+
+  console.log('[U16] 重定向语义：301/302/303 转 GET、307/308 保留 POST');
+  await ta('U16a 302 跟随 POST→GET 且丢弃请求体', async () => {
+    const r = await httpMod.requestText(base + '/redir-302', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': 7 },
+      body: 'a=1&b=2',
+      timeout: 8000,
+    });
+    const j = JSON.parse(r.text);
+    eq(j.method, 'GET');
+    eq(j.body, '');
+  });
+  await ta('U16b 307 跟随保留 POST 与请求体', async () => {
+    const r = await httpMod.requestText(base + '/redir-307', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': 3 },
+      body: 'x=9',
+      timeout: 8000,
+    });
+    const j = JSON.parse(r.text);
+    eq(j.method, 'POST');
+    eq(j.body, 'x=9');
+  });
+
+  console.log('[U17] type 4（SiteApi）契约与 CMS 扩展');
+  t('U17a normalizeFilters 支持按分类分组的对象型 filters', () => {
+    const raw = {
+      '1': [{ key: 'genre', name: '题材', value: [{ n: '动作', v: '动作' }] }],
+      '2': [{ key: 'year', name: '年份', value: [{ n: '2026', v: '2026' }] }],
+    };
+    eq(cms.normalizeFilters(raw, '1')[0].key, 'genre');
+    eq(cms.normalizeFilters(raw, '2')[0].key, 'year');
+    eq(cms.normalizeFilters(raw).length, 0);
+    eq(cms.normalizeFilters({ '9': [{ key: 'area', name: '地区', value: [{ n: '大陆', v: '大陆' }] }] }).length, 1, '只有一个分类时应可取');
+  });
+  t('U17b parseDocument 按当前分类读取 filters', () => {
+    const raw = JSON.stringify({
+      class: [],
+      filters: {
+        '1': [{ key: 'genre', name: '题材', value: [{ n: '动作', v: '动作' }] }],
+        '2': [{ key: 'year', name: '年份', value: [{ n: '2026', v: '2026' }] }],
+      },
+    });
+    eq(cms.parseDocument({ kind: 'cms-json-remote' }, raw, '1').filters[0].key, 'genre');
+    eq(cms.parseDocument({ kind: 'cms-json-remote' }, raw, '2').filters[0].key, 'year');
+  });
+  t('U17c encodeExtFilters 标准/URL-safe Base64 可逆', () => {
+    eq(cms.encodeExtFilters({}), 'e30=');
+    const f = { genre: '动作', name: 'a+b/c' };
+    const std = cms.encodeExtFilters(f, 'std');
+    const url = cms.encodeExtFilters(f, 'urlsafe');
+    eq(JSON.parse(Buffer.from(std, 'base64').toString('utf8')).genre, '动作');
+    ok(!/[+/]/.test(url), 'URL-safe 仍含 + 或 /: ' + url);
+    const back = url.replace(/-/g, '+').replace(/_/g, '/');
+    eq(JSON.parse(Buffer.from(back, 'base64').toString('utf8')).name, 'a+b/c');
+  });
+  t('U17d parseExtFilters 解析 ext 里的筛选器声明', () => {
+    eq(cms.parseExtFilters('[{"key":"genre","name":"题材","value":[{"n":"动作","v":"动作"}]}]').length, 1);
+    eq(cms.parseExtFilters('{"filters":[{"key":"area","name":"地区","value":[{"n":"大陆","v":"大陆"}]}]}').length, 1);
+    eq(cms.parseExtFilters('not json').length, 0);
+    eq(cms.parseExtFilters('').length, 0);
+  });
+  t('U17e splitPlayUrls：type 4 保留不透明集 id，普通站仍过滤非 http', () => {
+    const v = { vod_play_from: '线路A', vod_play_url: '第1集$t4-ep-1#第2集$javascript:alert(1)' };
+    const r4 = cms.splitPlayUrls(v, { kind: 'cms-json-remote', api: 'http://x/api' });
+    eq(r4.length, 1);
+    eq(r4[0].episodes.length, 1);
+    eq(r4[0].episodes[0].url, 't4-ep-1');
+    const r1 = cms.splitPlayUrls(v, { kind: 'cms-json', api: 'http://x/api' });
+    eq(r1.length, 1);
+    eq(r1[0].episodes.length, 1);
+    // 普通站允许相对路径（采集站常见），但必须过滤 javascript: 等危险协议
+    eq(r1[0].episodes[0].url, 'http://x/t4-ep-1');
+  });
+
+  console.log('[U18] 直播 EPG（XMLTV）');
+  t('U18a parseXmltvTime 支持带时区/无时区（默认 +08:00）', () => {
+    eq(live.parseXmltvTime('20270103190000 +0800'), Date.UTC(2027, 0, 3, 11, 0, 0));
+    eq(live.parseXmltvTime('20270103190000'), Date.UTC(2027, 0, 3, 11, 0, 0));
+    eq(live.parseXmltvTime('20270103190000 +0000'), Date.UTC(2027, 0, 3, 19, 0, 0));
+    ok(Number.isNaN(live.parseXmltvTime('bad')), '非法时间应返回 NaN');
+  });
+  t('U18b parseXmltv + matchXmltv 匹配当前/下一档（tvg-id 与名称归一）', () => {
+    const xml =
+      '<tv><channel id="c1"><display-name lang="zh">CCTV-1 综合</display-name></channel>' +
+      '<programme start="20270103190000 +0800" stop="20270103200000 +0800" channel="c1"><title>新闻联播</title></programme>' +
+      '<programme start="20270103200000 +0800" stop="20270103210000 +0800" channel="c1"><title><![CDATA[电视剧 & 剧场]]></title><desc>剧情</desc></programme></tv>';
+    const now = Date.UTC(2027, 0, 3, 12, 30, 0);
+    const data = live.parseXmltv(xml, now);
+    const r = live.matchXmltv(data, { name: 'CCTV1综合' }, now);
+    eq(r.matched, true);
+    eq(r.current.title, '电视剧 & 剧场');
+    eq(r.current.desc, '剧情');
+    eq(r.next, null);
+    const r2 = live.matchXmltv(data, { tvgId: 'c1' }, Date.UTC(2027, 0, 3, 11, 30, 0));
+    eq(r2.current.title, '新闻联播');
+    eq(r2.next.title, '电视剧 & 剧场');
+    eq(live.matchXmltv(data, { name: '不存在的台' }, now).matched, false);
+  });
+  t('U18c m3u 保留 tvg-id / tvg-logo，配置保留 epg 字段', () => {
+    const txt = '#EXTM3U\n#EXTINF:-1 tvg-id="cctv1" tvg-name="CCTV1" tvg-logo="http://x/1.png" group-title="央视",CCTV-1\nhttp://a/1.m3u8\n';
+    const ch0 = allCh(live.parseLiveText(txt))[0];
+    eq(ch0.tvgId, 'cctv1');
+    eq(ch0.logo, 'http://x/1.png');
+    const n = cfgmod.normalizeConfig({ lives: [{ name: '台', url: 'http://a/l.m3u', epg: 'http://a/e.xml.gz' }] });
+    eq(n.lives[0].epg, 'http://a/e.xml.gz');
+  });
+
+  console.log('[U19] spider.jar 加固 / native 库识别');
+  const miniZip = (names) => {
+    const parts = [];
+    for (const n of names) {
+      const nb = Buffer.from(n, 'utf8');
+      const h = Buffer.alloc(46);
+      h.writeUInt32LE(0x02014b50, 0);
+      h.writeUInt16LE(nb.length, 28);
+      parts.push(h, nb);
+    }
+    const cd = Buffer.concat(parts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(names.length, 8);
+    eocd.writeUInt16LE(names.length, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(0, 16);
+    return Buffer.concat([cd, eocd]);
+  };
+  t('U19a classifyJarEntries 识别加固壳与 Android 原生库', () => {
+    const a = jb.classifyJarEntries(['AndroidManifest.xml', 'classes.dex', 'lib/arm64-v8a/libjiagu.so', 'lib/armeabi-v7a/libjiagu.so']);
+    eq(a.packer, '360 加固');
+    ok(a.nativeLibs.includes('libjiagu.so'), '未列出原生库: ' + JSON.stringify(a.nativeLibs));
+    const b = jb.classifyJarEntries(['classes.dex', 'lib/arm64-v8a/libfoo.so']);
+    eq(b.packer, '');
+    eq(b.nativeLibs[0], 'libfoo.so');
+    const c = jb.classifyJarEntries(['assets/a.txt', 'classes.dex']);
+    eq(c.packer, '');
+    eq(c.nativeLibs.length, 0);
+  });
+  t('U19b inspectJarBuffer 从中央目录与 stub 标记识别加固壳', () => {
+    const z1 = miniZip(['classes.dex', 'lib/arm64-v8a/libjiagu_a64.so']);
+    const m1 = jb.inspectJarBuffer(z1);
+    eq(m1.packer, '360 加固');
+    eq(m1.entries, 2);
+    const z2 = Buffer.concat([miniZip(['classes.dex']), Buffer.from('Lcom/tencent/StubShell;', 'latin1')]);
+    eq(jb.inspectJarBuffer(z2).packer, '腾讯乐固');
+  });
+  t('U19c 真实标准 JAR 不被误判为加固包', () => {
+    const gson = path.join(ROOT, 'server/runtime/java/libs/gson-2.11.0.jar');
+    const meta = jb.inspectJarFile(gson);
+    eq(meta.packer, '');
+    ok(meta.entries > 10, '中央目录读取失败: ' + meta.entries);
+  });
+
+  console.log('[U20] proxy:// 本地代理直播列表还原');
+  t('U20a resolveProxyLive 支持 URL-safe Base64 与标准 Base64', () => {
+    const raw = 'https://cdn.example.com/live.txt';
+    const b64 = Buffer.from(raw, 'utf8').toString('base64');
+    const urlsafe = b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    eq(live.resolveProxyLive('proxy://do=live&type=txt&ext=' + urlsafe), raw);
+    eq(live.resolveProxyLive('proxy://do=live&type=txt&ext=' + b64), raw);
+    eq(live.resolveProxyLive('proxy://do=live&type=txt&ext=' + raw), raw);
+    eq(live.resolveProxyLive('proxy://do=jar&type=txt&ext=' + b64), null);
+    eq(live.resolveProxyLive('proxy://do=live&type=txt&ext=not-a-url'), null);
+  });
+  t('U20b 配置归一化自动展开 redirect 包装的 proxy 直播源', () => {
+    const raw = 'https://cdn.example.com/live.txt';
+    const urlsafe = Buffer.from(raw, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const n1 = cfgmod.normalizeConfig({
+      lives: [{ group: 'redirect', channels: [{ name: 'xzy', urls: ['proxy://do=live&type=txt&ext=' + urlsafe] }] }],
+    });
+    eq(n1.lives.length, 1);
+    eq(n1.lives[0].url, raw);
+    eq(n1.lives[0].channels || undefined, undefined);
+    const n2 = cfgmod.normalizeConfig({ lives: [{ name: '直属', url: 'proxy://do=live&type=txt&ext=' + urlsafe }] });
+    eq(n2.lives[0].url, raw);
   });
 
   /* 收尾：关闭测试 server 与蜘蛛池 */

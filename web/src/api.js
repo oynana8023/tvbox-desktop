@@ -140,7 +140,7 @@
   const LIVE_PAGE = 240; // 直播频道列表分批渲染，避免上万条时卡顿
 
   function newLiveState(seq = 0) {
-    return { index: -1, loadedIndex: -1, data: null, loading: false, error: null, group: '', seq, limit: LIVE_PAGE, groupsExpanded: false };
+    return { index: -1, loadedIndex: -1, data: null, loading: false, error: null, group: '', seq, limit: LIVE_PAGE, groupsExpanded: false, epg: {} };
   }
 
   const S = {

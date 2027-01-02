@@ -88,6 +88,10 @@ function request(url, opts = {}) {
 
   return new Promise((resolve, reject) => {
     let redirects = 0;
+    // 重定向语义：307/308 保留方法体；301/302/303 改为 GET 并丢弃请求体（POST 表单接口常见）
+    let curMethod = String(method || 'GET').toUpperCase();
+    let curBody = body || null;
+    let curHeaders = { ...headers };
     // 结算后到达的错误（源站中途断连等）不能 reject 已 resolve 的 Promise，
     // 必须吞掉，否则会变成 uncaughtException 直接杀掉蜘蛛工作进程（退出码 1）
     let settled = false;
@@ -109,13 +113,13 @@ function request(url, opts = {}) {
       const lib = u.protocol === 'https:' ? https : http;
       const lookup = lookupFor(u.hostname);
       const reqOptions = {
-        method,
+        method: curMethod,
         headers: {
           'User-Agent': DEFAULT_UA,
           Accept: '*/*',
           'Accept-Language': 'zh-CN,zh;q=0.9',
           ...headersFor(target),
-          ...headers,
+          ...curHeaders,
         },
         timeout,
         rejectUnauthorized: !insecure,
@@ -139,6 +143,16 @@ function request(url, opts = {}) {
             return settle.reject(new Error('无效重定向地址: ' + res.headers.location));
           }
           res.resume();
+          const code = res.statusCode;
+          if ((code === 301 || code === 302 || code === 303) && curMethod !== 'GET' && curMethod !== 'HEAD') {
+            curMethod = 'GET';
+            curBody = null;
+            // GET 不能再带 Content-Length / Content-Type，否则会把请求体长度当正文导致挂起
+            curHeaders = { ...curHeaders };
+            for (const k of Object.keys(curHeaders)) {
+              if (/^(content-length|content-type)$/i.test(k)) delete curHeaders[k];
+            }
+          }
           return go(next);
         }
         const chunks = [];
@@ -158,7 +172,7 @@ function request(url, opts = {}) {
       });
       req.on('timeout', () => req.destroy(new Error('请求超时')));
       req.on('error', (e) => { if (!settled) settle.reject(e); });
-      if (body) req.write(body);
+      if (curBody) req.write(curBody);
       req.end();
     };
 
@@ -225,7 +239,9 @@ function unwrapProxyUrl(raw) {
 }
 
 module.exports = {
+  request,
   requestText,
+  decodeBody,
   DEFAULT_UA,
   setNetContext,
   headersFor,

@@ -1,4 +1,4 @@
-# 兼容性审计与防回归（v0.14.0）
+# 兼容性审计与防回归（v0.16.0 更新）
 
 > 起因：v0.13.1 修复了「打包版蜘蛛 worker 启动即崩」——一个开发模式全绿、仅安装版暴露的缺陷。本文复盘为什么会漏测、对照社区高频兼容问题逐项核对现状，并记录本轮修复与已知边界。
 
@@ -32,7 +32,7 @@ v0.13.0 的验收覆盖了语法、单测、接口冒烟、引擎专项、Electr
 | **Native 老格式 `lives`（`group/channels/urls`，`$` 分隔源名）** | ✅ **本轮新增**（此前只保留 `name/url`，这类直播源整体丢失） |
 | FongMi 新格式 `lives`（`{name,url,type,ua}`） | ✅ 已支持；`url` 远程 m3u/txt 保留为直播源，本地 m3u 文件解析为内联频道 |
 | 远程 m3u 与纯文本 `#genre#` 直播 | ✅ 已支持（`#EXTGRP`、`#EXTVLCOPT`、`tvg-name` 含引号逗号、`|` 附带请求头） |
-| `proxy://` 直播源（需配置 spider 本地代理） | ⬜ 已知边界：返回明确中文提示，不再静默失败 |
+| `proxy://do=live&type=txt&ext=<Base64/路径>` 直播源 | ✅ **v0.16.0 已实现**：导入阶段直接还原 ext 指向的真实列表地址并展开频道（无需本地代理服务） |
 | **spider / jar 带 `;md5;` / `;sha256;` 校验值** | ✅ **本轮修复**：此前只剥 `;md5;`，带 `;sha256;` 的地址会被整体当 URL 下载；现在两种都解析并在下载/缓存命中时校验，不符给出明确报错 |
 | 伪装成 `.png` 的 jar | ✅ 按文件魔数识别（与扩展名无关） |
 | **本地订阅文件（`file://`、`clan://localhost/…`、本机路径）** | ✅ **本轮新增** |
@@ -41,13 +41,14 @@ v0.13.0 的验收覆盖了语法、单测、接口冒烟、引擎专项、Electr
 | hosts / headers 按域名注入、广告域名过滤、m3u8 去广告 | ✅ 已支持 |
 | `searchable: 0` / `hide` / `filterable` / `categories` / `timeout` | ✅ 已支持 |
 | type 3：`csp_*`（dex→JVM 桥接）、`.js`（drpy2，Node 侧 vm 沙箱）、`.py`（Python 桥接） | ✅ 三层都有；本轮修复打包态依赖解析 |
-| type 3 加固/native `.so` 的 jar、Android Stub 未覆盖的类 | ⬜ 已知边界：加载失败会给出明确原因 |
-| type 4 FongMi SiteApi 完整契约（`ext` Base64、`ac=detail`、307/308 转 GET 等） | 🟡 作为普通 JSON 采集站处理；完整契约未实现 |
-| type 0/1 的 `ext` 为网址时先取回内容（getFixUrl） | 🟡 未实现；当前 `ext` 仅透传给蜘蛛类站点 |
+| type 3 加固/native `.so` 的 jar | ✅ **v0.16.0 已实现**：按中央目录条目与 stub 标记识别加固壳/原生库，加载前给出「加固包无法在桌面 JVM 运行」的明确原因 |
+| type 4 FongMi SiteApi 契约（`filter=true`、`ac=detail`、`ext` 标准/URL-safe Base64、不透明集 id、`play` 接口、长 extend 表单 POST） | ✅ **v0.16.0 已实现** |
+| type 0/1 的 `ext` 为网址时先取回内容（getFixUrl） | ✅ **v0.16.0 已实现**：按网址缓存 10 分钟，附带 `extend` 参数 |
 | **CMS 分类原生筛选器（`filters` 声明 + `class / genre` 等动态键）** | ✅ **v0.15.0 已实现**（白名单键 + 保留字保护 + 前端按站点声明切换筛选条） |
 | 订阅地址里的 GitHub 加速代理前缀（`gh-proxy.org/https://raw…`） | ✅ **v0.15.0 已实现回退**：代理失败时自动直连内层原始地址 |
-| 直播 EPG（XMLTV / `.gz`） | ⬜ 未实现 |
+| 直播 EPG（XMLTV / `.xml.gz`、`tvg-id` / 频道名匹配、当前与下一档） | ✅ **v0.16.0 已实现**：配置保留 `epg` 字段，直播卡片显示「正在播」 |
 | 播放器解码：HLS 加密 KEY、m3u8 代理重写、Range 透传、外挂字幕（含 GBK） | ✅ 已支持 |
+| HTTP 重定向语义（301/302/303 POST→GET、307/308 保留 POST 与请求体） | ✅ **v0.16.0 已实现** |
 
 ## 3. 本轮修复清单（v0.14.0）
 
@@ -69,11 +70,18 @@ v0.13.0 的验收覆盖了语法、单测、接口冒烟、引擎专项、Electr
 | `node scripts/pack-smoke.js --app-dir dist/linux-unpacked` | PASS：worker ready，status RPC 正常（java/python/dex2jar 均 true） |
 | 真实中文域名配置导入（`https://盒子迷.top/禁止贩卖`） | 29 站点 + 5 直播源，`剧圈` 首页/搜索/详情/解析全通（上一轮实测留档） |
 
-## 5. 仍建议后续迭代的方向（按价值排序）
+## 5. v0.16.0 落实清单（对照上版遗留边界）
 
-1. type 4 完整 FongMi SiteApi 契约（`ext` URL-safe Base64、`ac=detail`、POST 重定向语义）。
-2. 直播 EPG（XMLTV / gzip）与 `proxy://` 本地代理直播源。
-3. 加固/native jar 的明确降级说明页（不需要 unidbg，先做到「识别 + 讲清楚为什么不能播」）。
-4. CMS `ext` 为网址时先取回内容（getFixUrl）与 `ext` 自带的分组筛选器。
-5. ~~CMS 分类原生筛选器（`filters` 声明）~~ → v0.15.0 已实现。
-6. ~~订阅里的 GitHub 加速代理前缀回退~~ → v0.15.0 已实现（失败回退直连）。
+1. **type 4（FongMi SiteApi）完整契约**：首页 `filter=true`、分类 `ac=detail&ext=Base64(JSON)`（标准与 URL-safe 双编码重试）、`filters` 按分类 ID 分组读取、`ext` 为网址时的 getFixUrl、长 `extend` 自动改表单 POST、不透明集 id 回传给站点 `play` 接口解析。
+2. **重定向语义**：301/302/303 跟随 POST 时转 GET 并丢弃请求体；307/308 保留原方法与请求体。
+3. **直播 EPG**：XMLTV / gzip 解析、`tvg-id` 与频道名归一匹配、当前/下一档节目、5 分钟缓存、直播卡片「正在播」展示与 `/api/live/:idx/epg` 接口。
+4. **`proxy://do=live` 直播**：还原 Base64（含 URL-safe、无 padding）或相对路径 ext，导入阶段展开 redirect 包装，运行期非法地址给出明确归因。
+5. **加固 / native jar 识别**：中央目录条目与 stub 字符串识别 360/腾讯/阿里/百度等加固壳与 `.so` 原生库，转换前直接给出可读原因。
+6. **回归防线**：单测 U16–U20、接口用例 L6/L6b，总计单元 72/72、接口 156/156、引擎 15/15。
+
+## 6. 仍存在的边界（诚实登记）
+
+- 加固/native jar 的**实际执行**（需要 unidbg 等 Android 原生模拟，工程量大；当前做到准确识别与降级说明）。
+- 非 txt 类型的 `proxy://` 直播代理（如 spider 动态生成 EPG/播放列表的代理协议）。
+- EPG 使用 `{channel}` 模板的动态节目单接口（当前仅支持 XMLTV 静态地址）。
+- 部分 type 4 站点使用非标准加密/签名扩展，需逐站适配。

@@ -629,10 +629,11 @@ def main():
                     {'name': '原生台二', 'url': MOCK + '/live2.m3u8'},
                 ]},
                 {'name': '代理直播', 'url': 'proxy://do=live&type=txt&ext=abc'},
+                {'name': '代理直播二', 'url': 'proxy://do=live&type=txt&ext=' + base64.urlsafe_b64encode((MOCK + '/live.m3u').encode()).decode().rstrip('=')},
             ],
         }
         code, j = js('POST', '/api/configs', json={'text': json.dumps(native_cfg, ensure_ascii=False), 'name': 'Native 直播'})
-        check('L5 Native 直播配置导入 200', code == 200 and len((j.get('config') or {}).get('lives') or []) == 2, j.get('error'))
+        check('L5 Native 直播配置导入 200', code == 200 and len((j.get('config') or {}).get('lives') or []) == 3, j.get('error'))
         code, j = js('GET', '/api/live/0')
         chans = ((j.get('groups') or [{}])[0].get('channels') or [])
         check('L5b Native 直播内联频道直接返回且剥离 $ 源名',
@@ -640,7 +641,11 @@ def main():
               and len(chans[0].get('urls') or []) == 2 and chans[1].get('name') == '原生台二',
               (code, j.get('total'), chans[:1]))
         code, j = js('GET', '/api/live/1')
-        check('L6 proxy:// 直播源给出明确不支持说明', code == 400 and 'spider' in (j.get('error') or ''), (code, j.get('error')))
+        check('L6 非法 proxy:// 直播地址给出明确解析失败说明',
+              code == 400 and '无法解析' in (j.get('error') or ''), (code, j.get('error')))
+        code, j = js('GET', '/api/live/2')
+        check('L6b proxy://do=live&ext=<Base64> 还原并展开真实频道',
+              code == 200 and j.get('total') == 2, (code, j.get('error'), j.get('total')))
 
         # ---------------- 收尾 ----------------
         clean_all()

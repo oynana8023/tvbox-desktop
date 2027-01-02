@@ -43,7 +43,9 @@ v0.13.0 的验收覆盖了语法、单测、接口冒烟、引擎专项、Electr
 | type 3：`csp_*`（dex→JVM 桥接）、`.js`（drpy2，Node 侧 vm 沙箱）、`.py`（Python 桥接） | ✅ 三层都有；本轮修复打包态依赖解析 |
 | type 3 加固/native `.so` 的 jar、Android Stub 未覆盖的类 | ⬜ 已知边界：加载失败会给出明确原因 |
 | type 4 FongMi SiteApi 完整契约（`ext` Base64、`ac=detail`、307/308 转 GET 等） | 🟡 作为普通 JSON 采集站处理；完整契约未实现 |
-| type 0/1 的 `ext` 为网址时先取回内容（getFixUrl）、`ext` 筛选器（`f=`） | 🟡 未实现；当前 `ext` 仅透传给蜘蛛类站点 |
+| type 0/1 的 `ext` 为网址时先取回内容（getFixUrl） | 🟡 未实现；当前 `ext` 仅透传给蜘蛛类站点 |
+| **CMS 分类原生筛选器（`filters` 声明 + `class / genre` 等动态键）** | ✅ **v0.15.0 已实现**（白名单键 + 保留字保护 + 前端按站点声明切换筛选条） |
+| 订阅地址里的 GitHub 加速代理前缀（`gh-proxy.org/https://raw…`） | ✅ **v0.15.0 已实现回退**：代理失败时自动直连内层原始地址 |
 | 直播 EPG（XMLTV / `.gz`） | ⬜ 未实现 |
 | 播放器解码：HLS 加密 KEY、m3u8 代理重写、Range 透传、外挂字幕（含 GBK） | ✅ 已支持 |
 
@@ -70,7 +72,8 @@ v0.13.0 的验收覆盖了语法、单测、接口冒烟、引擎专项、Electr
 ## 5. 仍建议后续迭代的方向（按价值排序）
 
 1. type 4 完整 FongMi SiteApi 契约（`ext` URL-safe Base64、`ac=detail`、POST 重定向语义）。
-2. CMS `ext` 筛选器（`f=`）与 `getFixUrl`，配合前端筛选 UI 真正可用。
-3. 直播 EPG（XMLTV / gzip）与 `proxy://` 本地代理直播源。
-4. 加固/native jar 的明确降级说明页（不需要 unidbg，先做到「识别 + 讲清楚为什么不能播」）。
-5. 订阅里的 GitHub 加速代理前缀（`gh-proxy.org/https://raw…`）自动剥离兜底。
+2. 直播 EPG（XMLTV / gzip）与 `proxy://` 本地代理直播源。
+3. 加固/native jar 的明确降级说明页（不需要 unidbg，先做到「识别 + 讲清楚为什么不能播」）。
+4. CMS `ext` 为网址时先取回内容（getFixUrl）与 `ext` 自带的分组筛选器。
+5. ~~CMS 分类原生筛选器（`filters` 声明）~~ → v0.15.0 已实现。
+6. ~~订阅里的 GitHub 加速代理前缀回退~~ → v0.15.0 已实现（失败回退直连）。

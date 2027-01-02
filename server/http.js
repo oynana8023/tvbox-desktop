@@ -196,10 +196,39 @@ async function requestText(url, opts = {}) {
   return { ...res, text: decodeBody(res.body, res.headers['content-type']) };
 }
 
+/* 社区订阅里常见的 GitHub 加速代理前缀（https://gh-proxy.org/https://raw.githubusercontent.com/…）。
+ * 代理可用时直接用；代理挂了/被限流时回退到内层原始地址直连，避免整份订阅导入失败。 */
+const GH_PROXY_HOSTS = new Set([
+  'gh-proxy.org',
+  'ghproxy.net',
+  'ghproxy.com',
+  'mirror.ghproxy.com',
+  'gh-proxy.com',
+  'gh.ddlc.top',
+  'ghfast.top',
+  'ghproxy.cc',
+  'ghproxy.cn',
+  'hub.gitmirror.com',
+  'github.moeyy.xyz',
+  'gitproxy.click',
+  'ghps.cc',
+]);
+
+/** 识别「加速代理 + 原始地址」形式，返回被包裹的原始 http(s) 地址；非代理地址返回 '' */
+function unwrapProxyUrl(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(https?):\/\/([^/?#]+)\/(https?:\/\/.+)$/i);
+  if (!m) return '';
+  const host = m[2].toLowerCase().replace(/:\d+$/, '');
+  if (!GH_PROXY_HOSTS.has(host)) return '';
+  return m[3];
+}
+
 module.exports = {
   requestText,
   DEFAULT_UA,
   setNetContext,
   headersFor,
   lookupFor,
+  unwrapProxyUrl,
 };

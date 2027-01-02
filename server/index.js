@@ -5,6 +5,7 @@ const https = require('https');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { URL, fileURLToPath } = require('url');
 
 const store = require('./store');
@@ -13,7 +14,7 @@ const cms = require('./cms');
 const spider = require('./spider');
 const logger = require('./logger');
 const live = require('./live');
-const { requestText, DEFAULT_UA, setNetContext, headersFor, lookupFor } = require('./http');
+const { requestText, DEFAULT_UA, setNetContext, headersFor, lookupFor, unwrapProxyUrl } = require('./http');
 
 const APP_VERSION = require('../package.json').version;
 const WEB_DIR = path.join(__dirname, '..', 'web');
@@ -881,8 +882,26 @@ async function loadConfig(payload) {
     } else {
       parts = splitConfigUrlAndKey(finalUrl);
       urlKey = parts.key;
-      const res = await requestText(parts.url, { timeout: 15000 });
-      if (res.status >= 400) throw new Error(`拉取配置失败：HTTP ${res.status}`);
+      let res = null;
+      let firstErr = null;
+      try {
+        res = await requestText(parts.url, { timeout: 15000 });
+        if (res.status >= 400) firstErr = new Error(`拉取配置失败：HTTP ${res.status}`);
+      } catch (e) {
+        firstErr = e;
+      }
+      if ((!res || res.status >= 400) && unwrapProxyUrl(parts.url)) {
+        // 加速代理不可用时回退到被包裹的原始地址，直连再试一次
+        try {
+          const r2 = await requestText(unwrapProxyUrl(parts.url), { timeout: 15000 });
+          if (r2.status < 400) {
+            res = r2;
+            firstErr = null;
+            logger.info('配置', `加速代理不可用，已回退直连：${parts.url.slice(0, 80)}`);
+          }
+        } catch (_) {}
+      }
+      if (!res || res.status >= 400) throw firstErr || new Error('拉取配置失败');
       raw = res.body || res.text; // 传原始 Buffer：图片伪装格式需要按二进制解码
     }
   } else if (text) {
@@ -1225,12 +1244,14 @@ async function handleApi(req, res, u) {
     try {
       if (action === 'home') return sendJson(res, 200, isSpider ? await spider.fetchHome(eff, cfg) : await cms.fetchHome(eff));
       if (action === 'category') {
-        const filters = cms.cleanFilters({
-          area: q.get('area') || '',
-          year: q.get('year') || '',
-          order: q.get('order') || '',
-          lang: q.get('lang') || '',
-        });
+        // 透传采集站声明的全部合法筛选字段（area/year/order/lang 以及站内 class/genre 等），
+        // cms.cleanFilters 会剔除非白名单键与协议保留字（ac / wd / t / ids…）
+        const rawFilters = {};
+        for (const [k, v] of q.entries()) {
+          if (k === 't' || k === 'pg') continue;
+          rawFilters[k] = v;
+        }
+        const filters = cms.cleanFilters(rawFilters);
         return sendJson(res, 200, isSpider
           ? await spider.fetchCategory(eff, q.get('t') || '', Number(q.get('pg') || 1), filters, cfg)
           : await cms.fetchCategory(eff, q.get('t') || '', Number(q.get('pg') || 1), filters));
@@ -1348,6 +1369,13 @@ async function handleApi(req, res, u) {
 
 /* ---------------- 启动 ---------------- */
 
+/** 恒定时间比较：先各自做 SHA-256 再 timingSafeEqual，长度不同也会完整走完比较 */
+function tokenEquals(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
 /** API token：启动时生成/读取（数据目录 api-token，0600）。
  *  本机任意进程都可能访问 127.0.0.1 端口，/api/* 一律要求 token，
  *  页面通过 HTML 注入获得 token；测试脚本从同一文件读取。 */
@@ -1359,7 +1387,7 @@ function ensureApiToken() {
     const existing = fs.readFileSync(file, 'utf8').trim();
     if (existing) return (API_TOKEN = existing);
   } catch (_) {}
-  API_TOKEN = require('crypto').randomBytes(32).toString('hex');
+  API_TOKEN = crypto.randomBytes(32).toString('hex');
   try {
     fs.mkdirSync(store.DATA_DIR, { recursive: true });
     fs.writeFileSync(file, API_TOKEN + '\n', { mode: 0o600 });
@@ -1405,7 +1433,7 @@ function startServer(port = 17890, host = '127.0.0.1') {
       if (u.pathname.startsWith('/api/')) {
         // token 鉴权：header 优先（页面/脚本），query 兜底（video/img 等 src 无法带 header）
         const token = req.headers['x-tvbox-token'] || u.searchParams.get('token') || '';
-        if (!token || token !== ensureApiToken()) {
+        if (!token || !tokenEquals(token, ensureApiToken())) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           return res.end(JSON.stringify({ error: '需要有效的 API token（X-TVBox-Token 头或 ?token= 参数）' }));
         }

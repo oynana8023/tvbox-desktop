@@ -1,5 +1,24 @@
 # 更新日志
 
+## v0.15.0 — 全面盘点评分与打磨：采集站原生筛选器、加速代理回退、工程卫生
+
+跨维度盘点（美术审美 / UI / 底层逻辑 / 兼容性 / 代码质量 / 体验 / 性能 / 测试）并落地可修项，综合评分 9.0 / 10。详见 [docs/v0.15-audit.md](docs/v0.15-audit.md)。
+
+### 新增与修复
+
+- **采集站原生筛选器**：解析采集站分类响应里声明的 `filters`（苹果 CMS `{key,name,value:[{n,v}]}`），支持 `class / genre` 等站内筛选键并可叠加；协议保留字（`ac / wd / t / pg / ids …`）禁止被覆盖，值除控制字符、限长 40、最多 8 字段；无声明时回退原有「地区 / 年份 / 排序」。这对使用 `class=` 的采集站是此前点不动的功能。
+- **加速代理前缀回退**：订阅地址为 `https://gh-proxy.org/https://raw.githubusercontent.com/…` 等 13 个常见加速域时，代理失败（网络错误或 HTTP ≥400）自动回退直连内层原始地址，并记录一条日志。
+- **鉴权比较改为恒定时间**：API token 校验改为 SHA-256 + `timingSafeEqual`。
+- **正式版默认关闭 F12 开发者工具**：仅源码运行或 `TVBOX_DEVTOOLS=1` 时开启，避免误触停留在调试界面。
+- **回归用例**：单测 57/57（新增 U14a–U14d、U15a）、接口 155/155（新增 O12a–O12d）；核心版型为 `server/cms.js` 的筛选键白名单与 `normalizeFilters`。
+
+### 产物校验
+
+| 文件 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `TVBox-Desktop-Setup-0.15.0.exe` | 119,977,477 | `3672de4e01c25264ba23c8686ed81ba30e8c8822e0609f519d09dc6ae9e2eb26` |
+| `TVBox-Desktop-0.15.0-portable-win-x64.zip` | 148,951,345 | `6f5403a4af5e0e8757520ac04808893bfe247443b732a8e7400a1bfa13f29380` |
+
 ## v0.14.0 — 兼容性审计：Native 直播、多仓 TXT、jar 校验、本地订阅与打包态防回归
 
 对照社区（GitHub / Gitee / 社区文档）高频兼容问题逐项核查，修复 6 处缺口，并补齐「打包产物」验收关卡。详见 [docs/compat-audit.md](docs/compat-audit.md)。

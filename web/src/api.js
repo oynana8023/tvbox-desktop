@@ -155,7 +155,8 @@
     classes: [],
     videos: [],
     category: '',
-    filters: { area: '', year: '', order: '', lang: '' },
+    filters: {},
+    siteFilters: [], // 采集站在分类响应里声明的原生筛选器（key/name/values）
     filterSupported: {},
     catalogLoading: false,
     catalogError: null,

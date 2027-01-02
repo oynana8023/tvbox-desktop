@@ -9,6 +9,7 @@
     S.videos = [];
     S.category = '';
     S.filters = emptyFilters();
+    S.siteFilters = [];
     S.filterSupported = {};
     S.catalogLoading = false;
     S.catalogError = null;

@@ -571,6 +571,85 @@ async function main() {
     eq(n.depots.length, 2);
   });
 
+  console.log('[U14] 采集站原生筛选器');
+  t('U14a cleanFilters 放行站内筛选键（class/genre）并拒绝协议保留字', () => {
+    const f = cms.cleanFilters({
+      class: '动作',
+      area: '大陆',
+      ac: 'detail',
+      wd: 'x',
+      ids: '1',
+      t: '2',
+      pg: '3',
+      'bad-key': 'y',
+      '9x': 'z',
+      empty: '  ',
+      long: 'a'.repeat(60),
+      obj: { a: 1 },
+    });
+    eq(f.class, '动作');
+    eq(f.area, '大陆');
+    ok(!('ac' in f) && !('wd' in f) && !('ids' in f) && !('t' in f) && !('pg' in f), '保留字未被拒绝: ' + JSON.stringify(f));
+    ok(!('bad-key' in f) && !('9x' in f) && !('empty' in f) && !('long' in f) && !('obj' in f), '非法键/值未被过滤: ' + JSON.stringify(f));
+  });
+  t('U14b cleanFilters 字段数量上限为 8', () => {
+    const input = {};
+    for (let i = 0; i < 20; i++) input['k' + i] = 'v';
+    eq(Object.keys(cms.cleanFilters(input)).length, 8);
+  });
+  t('U14c normalizeFilters 归一苹果 CMS filters（去重、截断、拒绝危险键）', () => {
+    const raw = [
+      { key: 'class', name: '类型', value: [{ n: '动作', v: '动作' }, { n: '重复', v: '动作' }, { n: '空', v: '' }, { n: '喜剧', v: '喜剧' }] },
+      { key: 'ac', name: '注入', value: [{ n: 'x', v: 'x' }] },
+      { key: 'bad key', name: '空格', value: [{ n: 'x', v: 'x' }] },
+      { key: 'area', name: '地区', values: [{ name: '大陆', value: '大陆' }] },
+      { key: 'x'.repeat(30), name: '过长', value: [{ n: 'a', v: 'a' }] },
+      { key: 'empty', name: '空', value: [] },
+      null,
+      'str',
+    ];
+    const n = cms.normalizeFilters(raw);
+    eq(n.length, 2);
+    eq(n[0].key, 'class');
+    eq(n[0].name, '类型');
+    eq(n[0].values.length, 2);
+    eq(n[0].values[0].v, '动作');
+    eq(n[0].values[1].v, '喜剧');
+    eq(n[1].key, 'area');
+    eq(n[1].values[0].v, '大陆');
+    eq(cms.normalizeFilters(null).length, 0);
+  });
+  t('U14d 分类响应解析出 filters（JSON）', () => {
+    const doc = cms.parseDocument(
+      { kind: 'cms-json', api: 'http://x/api.php/provide/vod/' },
+      JSON.stringify({
+        code: 1,
+        list: [],
+        class: [],
+        filters: [{ key: 'class', name: '类型', value: [{ n: '动作', v: '动作' }] }],
+      })
+    );
+    eq((doc.filters || []).length, 1);
+    eq(doc.filters[0].key, 'class');
+  });
+
+  console.log('[U15] 加速代理前缀还原');
+  t('U15a unwrapProxyUrl 识别 GitHub 加速代理并还原原始地址', () => {
+    eq(
+      httpMod.unwrapProxyUrl('https://gh-proxy.org/https://raw.githubusercontent.com/a/b@main/c.json'),
+      'https://raw.githubusercontent.com/a/b@main/c.json'
+    );
+    eq(
+      httpMod.unwrapProxyUrl('https://mirror.ghproxy.com:443/https://github.com/x/y/releases/download/v1/a.jar'),
+      'https://github.com/x/y/releases/download/v1/a.jar'
+    );
+    eq(httpMod.unwrapProxyUrl('https://github.com/x/y'), '');
+    eq(httpMod.unwrapProxyUrl('https://evil.example/https://github.com/x/y'), '');
+    eq(httpMod.unwrapProxyUrl('http://127.0.0.1:8080/https://a.example/b'), '');
+    eq(httpMod.unwrapProxyUrl(''), '');
+    eq(httpMod.unwrapProxyUrl(null), '');
+  });
+
   /* 收尾：关闭测试 server 与蜘蛛池 */
   spider.shutdown();
   await new Promise((resolve) => httpServer.close(resolve));

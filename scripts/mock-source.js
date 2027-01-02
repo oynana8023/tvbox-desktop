@@ -31,6 +31,26 @@ const CATEGORIES = [
   { type_id: '6', type_name: '纪录' },
 ];
 
+// 模拟采集站（苹果 CMS）在分类响应里声明的原生筛选器
+const FILTER_DECL = [
+  { key: 'class', name: '类型', value: CATEGORIES.map((c) => ({ n: c.type_name, v: c.type_name })) },
+  {
+    key: 'area',
+    name: '地区',
+    value: ['中国大陆', '中国香港', '美国', '日本'].map((x) => ({ n: x, v: x })),
+  },
+  { key: 'year', name: '年份', value: ['2025', '2024', '2023', '2022'].map((y) => ({ n: y, v: y })) },
+  {
+    key: 'order',
+    name: '排序',
+    value: [
+      { n: '最新', v: 'time' },
+      { n: '最热', v: 'hits' },
+      { n: '高分', v: 'score' },
+    ],
+  },
+];
+
 const DRAMAS = [
   { id: 1, name: '星港夜航', cat: '1', year: '2025', area: '中国大陆', ep: 12, remarks: '更新至第12集', desc: '一艘失联船队穿过星港，带回了不该存在的航行日志。' },
   { id: 2, name: '晨雾里的信', cat: '2', year: '2024', area: '中国大陆', ep: 8, remarks: '全8集', desc: '邮差每天清晨都会收到一封寄给十年后自己的信。' },
@@ -116,10 +136,16 @@ function poster(d, siteTag) {
 
 function listOf(site, opts = {}) {
   let arr = DRAMAS.slice();
+  if (opts.class) {
+    const hit = CATEGORIES.find((c) => c.type_name === opts.class);
+    if (hit) arr = arr.filter((d) => d.cat === hit.type_id);
+    else arr = [];
+  }
   if (opts.area) arr = arr.filter((d) => d.area === opts.area);
   if (opts.year) arr = arr.filter((d) => d.year === String(opts.year));
   if (opts.order === 'hits') arr.sort((a, b) => ((b.id * 37) % 24) - ((a.id * 37) % 24));
   if (opts.order === 'score') arr.sort((a, b) => ((b.id * 17) % 11) - ((a.id * 17) % 11));
+  if (opts.order === 'time') arr.sort((a, b) => String(b.year).localeCompare(String(a.year)) || b.id - a.id);
   return arr.map((d) => ({
     vod_id: site.idBase + d.id,
     vod_name: d.name,
@@ -335,8 +361,9 @@ const server = http.createServer((req, res) => {
         const area = (u.searchParams.get('area') || '').trim();
         const year = (u.searchParams.get('year') || '').trim();
         const order = (u.searchParams.get('order') || '').trim();
+        const klass = (u.searchParams.get('class') || '').trim();
         // XML 站故意不支持筛选，用来验证客户端的「不支持筛选」判断与降级提示
-        let list = site.xml ? listOf(site) : listOf(site, { area, year, order });
+        let list = site.xml ? listOf(site) : listOf(site, { area, year, order, class: klass });
         if (wd) list = list.filter((v) => v.vod_name.includes(wd) || (v.vod_actor || '').includes(wd));
         if (t) list = list.filter((v) => v.type_id === t);
 
@@ -349,7 +376,17 @@ const server = http.createServer((req, res) => {
         return send(
           res,
           200,
-          JSON.stringify({ code: 1, msg: '数据列表', page, pagecount, limit: String(PAGE_SIZE), total, list: slice, class: CATEGORIES })
+          JSON.stringify({
+            code: 1,
+            msg: '数据列表',
+            page,
+            pagecount,
+            limit: String(PAGE_SIZE),
+            total,
+            list: slice,
+            class: CATEGORIES,
+            filters: FILTER_DECL,
+          })
         );
       }
       return send(res, 400, JSON.stringify({ code: 0, msg: 'bad request' }));

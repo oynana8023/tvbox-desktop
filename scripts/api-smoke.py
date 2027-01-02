@@ -132,9 +132,16 @@ class MockHandler(BaseHTTPRequestHandler):
                 vids = [self.vod(1), self.vod(2)] if one('wd') not in ('没有',) else []
                 return self._send(200, json.dumps({'list': vids, 'page': 1, 'pagecount': 1}, ensure_ascii=False))
             if ac == 'videolist':
+                vids = [self.vod(1), self.vod(2)]
+                if one('class') == '动作':
+                    vids = [self.vod(1)]
                 return self._send(200, json.dumps({
                     'class': [{'type_id': '1', 'type_name': '电影'}],
-                    'list': [self.vod(1), self.vod(2)], 'page': 1, 'pagecount': 1,
+                    'filters': [
+                        {'key': 'class', 'name': '类型', 'value': [{'n': '动作', 'v': '动作'}, {'n': '喜剧', 'v': '喜剧'}]},
+                        {'key': 'area', 'name': '地区', 'value': [{'n': '大陆', 'v': '大陆'}]},
+                    ],
+                    'list': vids, 'page': 1, 'pagecount': 1,
                 }, ensure_ascii=False))
             return self._send(400, 'bad ac', 'text/plain; charset=utf-8')
         if p == '/bad':
@@ -695,6 +702,14 @@ def main():
         check('O11b file:// 本地订阅导入 200', code == 200 and (j.get('config') or {}).get('counts', {}).get('sites') == 1, (code, j.get('error')))
         code, j = js('POST', '/api/configs', json={'url': local_cfg.replace('/tmp/', 'clan://localhost/'), 'name': 'clan协议配置'})
         check('O11c 不存在的 clan 路径回退远程拉取并明确失败', code == 400, code)
+
+        code, j = js('GET', '/api/site/l1/category?t=1&class=' + urllib.parse.quote('动作'))
+        check('O12 分类响应下发站点原生筛选器声明', code == 200 and any((f or {}).get('key') == 'class' for f in (j.get('filters') or [])), (code, j.get('filters')))
+        check('O12b 原生筛选键真实生效（结果按 class 收敛）', code == 200 and len(j.get('videos') or []) == 1 and (j.get('filter') or {}).get('supported') is True, (len(j.get('videos') or []), j.get('filter')))
+        code, j = js('GET', '/api/site/l1/category?t=1&ac=detail&wd=x&ids=2')
+        check('O12c 协议保留字不能被筛选参数覆盖（ac/wd/ids）', code == 200 and len(j.get('videos') or []) == 2, (code, len(j.get('videos') or [])))
+        code, j = js('GET', '/api/site/l1/category?t=1&class=' + 'x' * 60)
+        check('O12d 超长筛选值被忽略而不是原样透传', code == 200 and len(j.get('videos') or []) == 2 and 'filter' not in j, (code, len(j.get('videos') or []), 'filter' in j))
         try:
             os.remove(local_cfg)
         except OSError:

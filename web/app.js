@@ -155,7 +155,8 @@
     classes: [],
     videos: [],
     category: '',
-    filters: { area: '', year: '', order: '', lang: '' },
+    filters: {},
+    siteFilters: [], // 采集站在分类响应里声明的原生筛选器（key/name/values）
     filterSupported: {},
     catalogLoading: false,
     catalogError: null,
@@ -518,6 +519,7 @@
     S.activeSite = siteKey;
     S.category = '';
     S.filters = emptyFilters();
+    S.siteFilters = [];
     S.classes = [];
     S.page = 1;
     loadHome(siteKey, {});
@@ -542,6 +544,7 @@
       S.view = 'home';
       S.category = '';
       S.filters = emptyFilters();
+      S.siteFilters = [];
       S.videos = [];
       S.classes = [];
       renderSidebar();
@@ -872,19 +875,51 @@
   ];
 
   function emptyFilters() {
-    return { area: '', year: '', order: '', lang: '' };
+    return {};
+  }
+  /** 站点在分类响应里声明的原生筛选器（如 class / genre / area…），决定筛选条用哪一套 */
+  function activeFilterDefs() {
+    const native = Array.isArray(S.siteFilters) ? S.siteFilters : [];
+    if (native.length) {
+      const defs = native.map((f) => ({
+        key: f.key,
+        label: f.name || f.key,
+        empty: '全部',
+        options: (f.values || []).map((o) => ({ value: o.v, label: o.n || o.v })),
+      }));
+      if (!defs.some((d) => d.key === 'order')) {
+        defs.push({
+          key: 'order',
+          label: '排序',
+          empty: '默认',
+          options: [
+            { value: 'time', label: '最新' },
+            { value: 'hits', label: '最热' },
+            { value: 'score', label: '高分' },
+          ],
+        });
+      }
+      return defs;
+    }
+    return FILTER_DEFS;
+  }
+  /** 只取当前有效筛选器上的值，开关筛选条/换分类后残留的旧键不会影响请求与文案 */
+  function effectiveFilters() {
+    const defs = activeFilterDefs();
+    const f = S.filters || {};
+    const out = {};
+    for (const d of defs) if (f[d.key]) out[d.key] = f[d.key];
+    return out;
   }
   function hasActiveFilters() {
-    const f = S.filters || {};
-    return !!(f.area || f.year || f.order || f.lang);
+    return Object.keys(effectiveFilters()).length > 0;
   }
   function filterSummary() {
-    const f = S.filters || {};
+    const f = effectiveFilters();
     const out = [];
-    if (f.area) out.push(f.area);
-    if (f.year) out.push(f.year);
-    if (f.order) out.push(f.order === 'hits' ? '最热' : f.order === 'score' ? '高分' : f.order);
-    if (f.lang) out.push(f.lang);
+    for (const def of activeFilterDefs()) {
+      if (f[def.key]) out.push(filterValueLabel(def));
+    }
     return out.join(' · ');
   }
   function filterValueLabel(def) {
@@ -902,9 +937,10 @@
     if (siteFilterBlocked(site.key)) {
       return `<div class="filter-note">${icon('filter')} 这个信源不支持按条件筛选，已显示全部内容。</div>`;
     }
-    const chips = FILTER_DEFS.map((def) => {
+    const defs = activeFilterDefs();
+    const chips = defs.map((def) => {
       const on = !!(S.filters || {})[def.key];
-      return `<button class="fchip ${on ? 'on' : ''}" data-f="${def.key}" aria-haspopup="listbox" aria-expanded="false"><span>${def.label}</span><b>${esc(filterValueLabel(def))}</b>${icon('chevron')}</button>`;
+      return `<button class="fchip ${on ? 'on' : ''}" data-f="${esc(def.key)}" aria-haspopup="listbox" aria-expanded="false"><span>${esc(def.label)}</span><b>${esc(filterValueLabel(def))}</b>${icon('chevron')}</button>`;
     }).join('');
     return `<div class="filter-bar" id="filter-bar" role="group" aria-label="条件筛选">
       <span class="filter-label">${icon('filter')} 筛选</span>
@@ -920,7 +956,7 @@
   }
 
   function openFilterMenu(anchor, field) {
-    const def = FILTER_DEFS.find((d) => d.key === field);
+    const def = activeFilterDefs().find((d) => d.key === field);
     if (!def) return;
     const wasOpen = anchor.getAttribute('aria-expanded') === 'true';
     closeFilterMenu();
@@ -960,7 +996,10 @@
 
   function applyFilter(field, value) {
     if (!S.activeSite) return;
-    S.filters = { ...emptyFilters(), ...(S.filters || {}), [field]: value };
+    const next = { ...(S.filters || {}) };
+    if (value) next[field] = value;
+    else delete next[field];
+    S.filters = next;
     S.page = 1;
     loadHome(S.activeSite, { t: S.category, pg: 1 });
   }
@@ -1080,6 +1119,8 @@
       if (t === S.category) return;
       S.category = t;
       S.page = 1;
+      S.filters = emptyFilters();
+      S.siteFilters = [];
       loadHome(site.key, { t, pg: 1 });
     };
     $('#to-catalog').onclick = () => onNav('catalog');
@@ -1128,11 +1169,11 @@
       if (m) m.scrollTop = 0;
     }
 
-    const filters = S.filters || emptyFilters();
+    const filters = effectiveFilters();
     const fq = new URLSearchParams();
     if (t) fq.set('t', t);
     fq.set('pg', String(pg));
-    for (const k of ['area', 'year', 'order', 'lang']) if (filters[k]) fq.set(k, filters[k]);
+    for (const k of Object.keys(filters)) fq.set(k, filters[k]);
     const useCategory = !!(t || pg > 1 || hasActiveFilters());
 
     try {
@@ -1151,6 +1192,11 @@
         } else if (data.filter.supported === true) {
           S.filterSupported[siteKey] = true;
         }
+      }
+      // 采集站会在响应里声明自己支持的筛选器（class / genre / area…），筛选项随分类切换
+      const curSite = siteByKey(siteKey);
+      if (curSite && String(curSite.kind || '').startsWith('cms')) {
+        S.siteFilters = Array.isArray(data.filters) ? data.filters : [];
       }
       if (!useCategory) S.classes = Array.isArray(data.classes) ? data.classes : [];
       else if (Array.isArray(data.classes) && data.classes.length) S.classes = data.classes;
@@ -1334,6 +1380,7 @@
       const tile = e.target.closest('.cat-tile');
       if (!tile) return;
       S.filters = emptyFilters();
+      S.siteFilters = [];
       loadHome(site.key, { t: tile.dataset.t, pg: 1 });
     };
     $('#cat-home-top').onclick = () => onNav('home');
@@ -4064,6 +4111,7 @@
     S.videos = [];
     S.category = '';
     S.filters = emptyFilters();
+    S.siteFilters = [];
     S.filterSupported = {};
     S.catalogLoading = false;
     S.catalogError = null;

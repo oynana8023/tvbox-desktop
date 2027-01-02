@@ -174,9 +174,10 @@ function createWindow() {
 
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    // F12 打开开发者工具（调试用）
+    // F12 打开开发者工具：仅源码运行（npm start）或显式设置 TVBOX_DEVTOOLS=1 时可用，
+    // 正式安装版默认关闭，避免普通用户误触后停在调试界面
     if (input.key === 'F12') {
-      win.webContents.toggleDevTools();
+      if (!app.isPackaged || process.env.TVBOX_DEVTOOLS === '1') win.webContents.toggleDevTools();
       event.preventDefault();
     }
     // Ctrl+R 刷新

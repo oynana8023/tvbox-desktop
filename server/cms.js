@@ -197,7 +197,7 @@ function parseXmlDocument(text) {
     pagecount: Number((text.match(/<list\b[^>]*\bpagecount=["'](\d+)["']/) || [])[1] || 1),
   };
 
-  return { classes, videos, ...pageInfo };
+  return { classes, filters: [], videos, ...pageInfo };
 }
 
 /* ---------------- JSON（type 1 / 4） ---------------- */
@@ -230,16 +230,43 @@ function parseJsonDocument(text) {
     type_id: String(c?.type_id ?? c?.id ?? ''),
     type_name: String(c?.type_name ?? c?.name ?? ''),
   }));
+  const rawFilters = payload.filters ?? data.filters ?? [];
   const list = Array.isArray(payload)
     ? payload
     : payload.list || data.list || payload.videos || data.videos || [];
   const videos = Array.isArray(list) ? list : list && typeof list === 'object' ? [list] : [];
   return {
     classes,
+    filters: normalizeFilters(rawFilters),
     videos,
     page: Number(payload.page || data.page || 1),
     pagecount: Number(payload.pagecount || data.pagecount || 1),
   };
+}
+
+/** 采集站声明的筛选器（苹果 CMS：{key,name,value:[{n,v}]}）→ 归一为有限长度的安全结构 */
+function normalizeFilters(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const f of raw.slice(0, 16)) {
+    if (!f || typeof f !== 'object') continue;
+    const key = String(f.key ?? '').trim();
+    if (!key || key.length > 24 || !FILTER_KEY_RE.test(key) || RESERVED_QUERY.has(key.toLowerCase()) || seen.has(key)) continue;
+    const arr = Array.isArray(f.value) ? f.value : Array.isArray(f.values) ? f.values : [];
+    const values = [];
+    for (const it of arr.slice(0, 80)) {
+      const v = String((it && typeof it === 'object' ? (it.v ?? it.value ?? '') : it ?? '')).trim().slice(0, 40);
+      const n = String((it && typeof it === 'object' ? (it.n ?? it.name ?? v) : it ?? '')).trim().slice(0, 40);
+      if (!v || !n) continue;
+      if (values.some((x) => x.v === v)) continue;
+      values.push({ n, v });
+    }
+    if (!values.length) continue;
+    seen.add(key);
+    out.push({ key, name: String(f.name ?? key).trim().slice(0, 24) || key, values });
+  }
+  return out;
 }
 
 /* ---------------- 对外接口 ---------------- */
@@ -262,24 +289,46 @@ const resultCache = new Map();
 const RESULT_TTL = 45 * 1000;
 const RESULT_MAX = 160;
 
-/* 允许透传给采集接口的筛选字段（防止外部参数覆盖 ac / wd 等关键参数） */
-const FILTER_KEYS = ['area', 'year', 'order', 'lang'];
+/* 允许透传给采集接口的筛选字段（防止外部参数覆盖 ac / wd 等关键参数）
+ * 除了常见的 area / year / order / lang，采集站还会在分类响应里声明各自的筛选器键（如 class / genre），
+ * 这里按白名单正则放行「安全键名 + 长度受限的值」，所有协议保留字一律拒绝覆盖。 */
+const FILTER_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,23}$/;
+const RESERVED_QUERY = new Set(['ac', 'at', 'wd', 'ids', 't', 'pg', 'page', 'limit', 'token', 'refresh', 'from', 'out']);
+const FILTER_MAX = 8;
+const FILTER_VALUE_MAX = 40;
+
+/** 去掉控制字符（\t \n 等也视为非法输入），避免把控制符拼进下游请求参数 */
+function stripControl(s) {
+  let out = '';
+  for (const ch of String(s || '')) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || code === 0x7f) continue;
+    out += ch;
+  }
+  return out;
+}
 
 function cleanFilters(input) {
   const out = {};
   if (!input || typeof input !== 'object') return out;
-  for (const k of FILTER_KEYS) {
+  let n = 0;
+  for (const k of Object.keys(input)) {
+    if (n >= FILTER_MAX) break;
+    if (!FILTER_KEY_RE.test(k) || RESERVED_QUERY.has(k.toLowerCase())) continue;
     const v = input[k];
-    if (v === undefined || v === null) continue;
-    const s = String(v).trim();
-    if (!s || s.length > 24) continue;
+    if (v === undefined || v === null || typeof v === 'object') continue;
+    const s = stripControl(v).trim();
+    if (!s || s.length > FILTER_VALUE_MAX) continue;
     out[k] = s;
+    n++;
   }
   return out;
 }
 
 function filterKey(filters) {
-  return FILTER_KEYS.filter((k) => filters[k])
+  return Object.keys(filters || {})
+    .filter((k) => filters[k])
+    .sort()
     .map((k) => `${k}=${filters[k]}`)
     .join('&');
 }
@@ -339,6 +388,7 @@ async function fetchHome(site) {
   const classes = doc.classes.length ? doc.classes : await getClasses(site, timeout);
   const out = {
     classes,
+    filters: doc.filters || [],
     videos: doc.videos.map((v) => normalizeVod(v, site)),
     page: doc.page,
     pagecount: doc.pagecount,
@@ -351,6 +401,7 @@ function normalizeCategory(site, text) {
   const doc = parseDocument(site, text);
   return {
     classes: doc.classes,
+    filters: doc.filters || [],
     videos: doc.videos.map((v) => normalizeVod(v, site)),
     page: doc.page,
     pagecount: doc.pagecount,
@@ -378,7 +429,7 @@ async function fetchCategory(site, t, pg = 1, rawFilters = {}) {
   }
 
   // 只有排序变化时不做能力判断（排序是否生效不能靠「结果集合是否一样」来判断）
-  const structural = !!(filters.area || filters.year || filters.lang);
+  const structural = Object.keys(filters).some((k) => k !== 'order');
   if (!structural) {
     const data = normalizeCategory(site, await requestApi(site, { ac: 'videolist', t, pg: page, ...filters }));
     data.filter = { queried: true, supported: null };
@@ -496,6 +547,7 @@ module.exports = {
   buildUrl,
   clearCaches,
   cleanFilters,
+  normalizeFilters,
   normalizeVod,
   splitPlayUrls,
   cleanText,

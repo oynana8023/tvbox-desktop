@@ -6,9 +6,9 @@
  * 使主服务进程能持续响应界面、代理播放与其他站点请求。
  */
 
-const core = require('./spider-core');
-
-// 把 worker 内的关键事件回传给主进程写进运行日志（用户可在设置页一键复制）
+// 启动依赖加载必须放在 uncaughtException 处理器之后：
+// 打包场景（asar）下若模块链断裂（如 npm 依赖未解包），纯 Node 模式的 worker
+// 只有在这里才能把真实的 MODULE_NOT_FOUND 原因回传主进程日志，而不是只留「退出码 1」
 function report(level, tag, msg) {
   try { if (process.send) process.send({ workerLog: { level, tag, msg } }); } catch (_) {}
 }
@@ -22,6 +22,14 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   report('error', 'worker-crash', '未处理的 Promise 拒绝（已保活）: ' + ((e && (e.reason && (e.reason.stack || e.reason.message)) || e && e.message) || String(e)));
 });
+
+let core = null;
+try {
+  core = require('./spider-core');
+} catch (e) {
+  report('error', 'worker-crash', '蜘蛛核心模块加载失败: ' + ((e && (e.stack || e.message)) || String(e)));
+  process.exit(1);
+}
 
 process.on('message', async (msg) => {
   if (!msg || typeof msg.rpcId !== 'string') return;

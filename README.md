@@ -6,7 +6,7 @@
 
 **一个好看、好用、够稳的 TVBox / CatVod 桌面客户端**
 
-[![Version](https://img.shields.io/badge/version-0.13.0-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
+[![Version](https://img.shields.io/badge/version-0.13.1-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
 [![Electron](https://img.shields.io/badge/Electron-45-00aeec?style=for-the-badge)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8b949e?style=for-the-badge)](./package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950?style=for-the-badge)](./LICENSE)
@@ -61,12 +61,12 @@
 
 ### 1. 获取程序
 
-从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.13.0` 安装包：
+从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.13.1` 安装包：
 
 | 文件 | 说明 |
 | --- | --- |
-| `TVBox-Desktop-Setup-0.13.0.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
-| `TVBox-Desktop-0.13.0-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
+| `TVBox-Desktop-Setup-0.13.1.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
+| `TVBox-Desktop-0.13.1-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
 
 > 无需安装 Node.js。HLS / FLV 播放库与 drpy2 JS 引擎已内置；使用 `csp_*` / `.jar` 蜘蛛需要本机 JRE 8+，使用 `.py` 蜘蛛需要 Python 3 + `requests`。
 > 程序未做代码签名，Windows SmartScreen 提示时点「更多信息 → 仍要运行」。
@@ -186,14 +186,14 @@ npm run pack:win              # 打包 Windows x64（NSIS + zip）
 
 ---
 
-## 📦 发行版 v0.13.0
+## 📦 发行版 v0.13.1
 
 | 产物 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `TVBox-Desktop-Setup-0.13.0.exe` | 119,373,898 | `fdc1d1bd215a0ce69626eebd89ec23f5320352a25b8c8c8c284bea0462053f40` |
-| `TVBox-Desktop-0.13.0-portable-win-x64.zip` | 148,507,460 | `7937e650886c2d498b915ddd580d71f4414274dcc925ae9233b7aaed52004bba` |
+| `TVBox-Desktop-Setup-0.13.1.exe` | 119,973,216 | `5c68dd202884c5fe7b51d7bc715ea87e39a1915a0ec83b48dfe124690b3c622f` |
+| `TVBox-Desktop-0.13.1-portable-win-x64.zip` | 148,945,971 | `fe60fc82f998d909ca993e049f900c8b487ebf24d10eed5287a22cea6736cdab` |
 
-v0.13.0 为**全量逐行审计修复版 + 复检加固**，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+v0.13.1 修复打包版蜘蛛 worker 启动崩溃，v0.13.0 为全量逐行审计修复版，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 

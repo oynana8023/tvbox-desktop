@@ -1,5 +1,22 @@
 # 更新日志
 
+## v0.13.1 — 修复打包版蜘蛛工作进程启动即崩溃
+
+用户真机日志反馈：打包版导入蜘蛛类配置后「蜘蛛引擎异常退出（退出码 1）」风暴、测速 0/29、所有 csp/js 站点无法使用（开发模式正常）。
+
+### 根因与修复
+
+- **根因**：蜘蛛 worker 以 `ELECTRON_RUN_AS_NODE=1` 纯 Node 模式 fork，纯 Node 读不了 `app.asar`；`host.js` 的 `require('cheerio')`（npm 依赖打包在 asar 内）从 `app.asar.unpacked` 目录解析不到 → `MODULE_NOT_FOUND` → worker 启动即退出码 1，池子每秒重建形成崩溃风暴。开发模式 `node_modules` 就在源码旁，所以全绿、打包版才爆雷。
+- **修复**：`asarUnpack` 增加 `node_modules/**`（生产依赖仅 cheerio 一棵树，体积增量约 1 MB），worker 启动即可解析完整依赖链；`spider-worker.js` 把核心模块加载移到 `uncaughtException` 处理器注册之后并包 `try/catch`，未来任何断链都会把真实 `MODULE_NOT_FOUND` 原因回传应用内运行日志，不再只留「退出码 1」。
+- **验证**：门禁全绿（unit 47/47、api 145/145、engine 15/15、UI 13/13）；以打包产物复刻真实 fork 路径冒烟——worker ready、`status` RPC 返回 java/python/dex2jar/bridge 全 true；新包 asar 内业务源码 11/11 与源码一致，`app.asar.unpacked/node_modules` 含 cheerio 整棵树。
+
+### 产物校验
+
+| 文件 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `TVBox-Desktop-Setup-0.13.1.exe` | 119,973,216 | `5c68dd202884c5fe7b51d7bc715ea87e39a1915a0ec83b48dfe124690b3c622f` |
+| `TVBox-Desktop-0.13.1-portable-win-x64.zip` | 148,945,971 | `fe60fc82f998d909ca993e049f900c8b487ebf24d10eed5287a22cea6736cdab` |
+
 ## v0.13.0 — 全量逐行审计修复版 + 复检加固
 
 对 `server/` 15 个文件、`web/src` 四模块、`electron/main.js` 与全部测试脚本逐行自查，修复 **30 处**问题（高危 4 处），复检再加固 4 处暗伤。

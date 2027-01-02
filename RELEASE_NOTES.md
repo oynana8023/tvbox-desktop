@@ -1,34 +1,41 @@
-# TVBox Desktop v0.13.0
+# TVBox Desktop v0.13.1
 
-**全量逐行审计修复版 + 复检加固** —— 对 `server/` 15 个文件、`web/src` 四模块、`electron/main.js` 与全部测试脚本逐行自查，修复 30 处问题（高危 4 处），复检再加固 4 处暗伤。
+**修复打包版蜘蛛工作进程启动即崩溃** —— v0.13.0 真机日志暴露的「蜘蛛引擎异常退出（退出码 1）」风暴、测速 0/29、所有蜘蛛类站点不可用，本版彻底修复。
 
-## 主要修复
+## 问题现象
 
-- **curl -i 响应解析重写**：正文含空行即被截断的高危 bug，改为状态机 `splitCurlResponses`，支持 `-L` 多段响应与 1xx。
-- **搜索有结果但详情失败**：修复 18~19 位雪花 ID 经 `JSON.parse` 精度丢失；搜索归因区分「不支持搜索 / 假搜索 / 403 风控 / 超时」并限流 6 路。
-- **直播与订阅导入**：支持独立 `.m3u` 订阅、内联 m3u/txt 粘贴、域名停放页明确提示；修复 `tvg-name` 含逗号、`#EXTGRP`、单引号 `group-title`、`#EXTVLCOPT`。
-- **安全加固**：`/token.js` 补 `Sec-Fetch-Site` 校验、静态路径拒 `\0`、非法 JSON 请求统一 400、日志等级白名单。
-- **蜘蛛池与稳定性**：clear 广播不再误减 busy、状态查询时序修复、`shutdown()` 结算在途 RPC、畸形 `Location` 不再挂起、`store` 损坏自动备份。
-- **播放器与 UI**：直链探测格式接线到 `format`、同片判定改「同站 + vod_id」、外挂字幕 GBK 回退与无小时 VTT 时间码、封面代理 5 秒短超时。
-- **Electron**：首帧主题色对齐、加载失败自动重试、退出回收 worker、主进程异常写入应用内日志。
+打包版导入蜘蛛类配置（csp / JS / PY 站点）后：
 
-## 门禁与验收
+- 每秒出现数条「蜘蛛引擎工作进程异常退出 code=1」
+- 测速完成 0/29，首页/搜索/详情全部失败「蜘蛛引擎异常退出，请重试」
+- 开发模式一切正常，仅安装版出现
+
+## 根因
+
+蜘蛛 worker 以 `ELECTRON_RUN_AS_NODE=1` 纯 Node 模式运行，**纯 Node 无法读取 `app.asar` 归档**。`host.js` 依赖的 npm 包 `cheerio` 被打包在 asar 内，worker 从 `app.asar.unpacked` 目录解析不到 → `MODULE_NOT_FOUND` → 启动即退出码 1，进程池每秒重建形成崩溃风暴。开发模式 `node_modules` 就在源码旁，所以此前测试全绿、打包版才暴露。
+
+## 修复内容
+
+- `asarUnpack` 增加 `node_modules/**`（生产依赖仅 cheerio 一棵树，体积增量约 1 MB），worker 依赖链完整
+- `spider-worker.js` 核心模块加载移到异常处理器注册之后并兜底：未来任何模块断链都会把真实错误原因写进应用内运行日志，不再只显示「退出码 1」
+
+## 验收
 
 | 项目 | 结果 |
 | --- | --- |
 | 单元自检 | 47 / 47 |
 | 接口冒烟 | 145 / 145 |
 | 引擎专项 | 15 / 15 |
-| UI 审核 | 13 / 13 |
-| Electron 实机 / 打包版真机 | 通过 |
-| 复评 | 9.8 / 10 |
+| UI 审计 | 13 / 13 |
+| 打包版 worker 冒烟（复刻真实 fork 路径） | ready + status RPC：java / python / dex2jar / bridge 全 true |
+| 打包 asar 业务源码一致性 | 11 / 11 |
 
-## 下载与校验
+## 下载
 
 | 文件 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `TVBox-Desktop-Setup-0.13.0.exe` | 119,373,898 | `fdc1d1bd215a0ce69626eebd89ec23f5320352a25b8c8c8c284bea0462053f40` |
-| `TVBox-Desktop-0.13.0-portable-win-x64.zip` | 148,507,460 | `7937e650886c2d498b915ddd580d71f4414274dcc925ae9233b7aaed52004bba` |
+| `TVBox-Desktop-Setup-0.13.1.exe`（安装版） | 119,973,216 | `5c68dd202884c5fe7b51d7bc715ea87e39a1915a0ec83b48dfe124690b3c622f` |
+| `TVBox-Desktop-0.13.1-portable-win-x64.zip`（便携版） | 148,945,971 | `fe60fc82f998d909ca993e049f900c8b487ebf24d10eed5287a22cea6736cdab` |
 
 > 仅 Windows x64；未做代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。
 > 本项目不内置任何影视内容，也不对第三方订阅源负责，请仅导入你有权使用的合法配置。

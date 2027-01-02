@@ -3,8 +3,9 @@
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { URL } = require('url');
+const { URL, fileURLToPath } = require('url');
 
 const store = require('./store');
 const cfgmod = require('./config');
@@ -784,6 +785,41 @@ function splitConfigUrlAndKey(url) {
   return { url: s.slice(0, m.index).trim(), key: m[1].trim() };
 }
 
+/**
+ * 把本地订阅地址解析成文件系统路径（桌面端能力）：
+ *   - `file:///…/a.json`
+ *   - `clan://localhost/tv/a.json`（相对路径按用户主目录找，与 TVBox 桌面引擎一致）
+ *   - 直接填本机路径 `C:\tv\a.json` / `/home/me/a.json`（相对路径按用户主目录找）
+ * 不是本地地址或文件不存在时返回空串，由调用方继续走远程拉取。
+ */
+function resolveLocalConfigFile(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  let p = s;
+  const clan = p.match(/^clan:\/\/localhost\/(.*)$/i);
+  if (clan) {
+    p = '/' + clan[1];
+    // clan://localhost/tv/a.json → 主目录下；clan://localhost/C:/tv/a.json → 绝对路径
+    if (!/^\/[A-Za-z]:[\\/]/.test(p) && !p.startsWith('/')) p = path.join(os.homedir(), p.slice(1));
+    else if (/^\/[A-Za-z]:[\\/]/.test(p)) p = p.slice(1);
+  } else if (/^clan:\/\//i.test(p)) {
+    return '';
+  } else if (/^file:\/\//i.test(p)) {
+    try { p = fileURLToPath(p); } catch (_) { return ''; }
+  } else {
+    const isAbs = /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\');
+    if (!isAbs) {
+      // 相对路径按用户主目录找；但形如 example.com/a.json 的远程地址不能误当本地路径
+      if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(p) && !p.includes('\\')) return '';
+      p = path.join(os.homedir(), p);
+    }
+  }
+  try {
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+  } catch (_) {}
+  return '';
+}
+
 /** 拉取一个配置地址并归一化；支持外部密钥与嵌套多仓 */
 async function fetchNormalizedConfig(entryUrl, entryName, depth) {
   const parts = splitConfigUrlAndKey(entryUrl);
@@ -837,11 +873,18 @@ async function loadConfig(payload) {
   let parts = null;
   if (url) {
     finalUrl = String(url).trim();
-    parts = splitConfigUrlAndKey(finalUrl);
-    urlKey = parts.key;
-    const res = await requestText(parts.url, { timeout: 15000 });
-    if (res.status >= 400) throw new Error(`拉取配置失败：HTTP ${res.status}`);
-    raw = res.body || res.text; // 传原始 Buffer：图片伪装格式需要按二进制解码
+    const localFile = resolveLocalConfigFile(finalUrl);
+    if (localFile) {
+      // 本地订阅文件（file:// / clan://localhost / 本机路径）：不走网络，直接读盘
+      parts = { url: finalUrl, key: '' };
+      try { raw = fs.readFileSync(localFile); } catch (e) { throw new Error('读取本地订阅文件失败：' + e.message); }
+    } else {
+      parts = splitConfigUrlAndKey(finalUrl);
+      urlKey = parts.key;
+      const res = await requestText(parts.url, { timeout: 15000 });
+      if (res.status >= 400) throw new Error(`拉取配置失败：HTTP ${res.status}`);
+      raw = res.body || res.text; // 传原始 Buffer：图片伪装格式需要按二进制解码
+    }
   } else if (text) {
     raw = String(text);
   } else {
@@ -858,11 +901,19 @@ async function loadConfig(payload) {
   // 由直播页 fetchLive 解析分组频道（支持刷新与分组折叠），不展开成几百条单频道源
   let normalized;
   if (finalUrl && cfgmod.isLiveListText(raw)) {
-    normalized = cfgmod.normalizeConfig({
-      name: name || '直播订阅',
-      sites: [],
-      lives: [{ name: name || '直播订阅', url: parts.url }],
-    }, { name: name || '直播订阅', url: finalUrl });
+    if (!/^https?:\/\//i.test(parts.url)) {
+      // 本地 m3u/txt 直播文件：读盘后直接解析为内联频道（Native 格式）
+      normalized = cfgmod.normalizeConfig(
+        cfgmod.parseConfigText(raw, { key: urlKey, name: name || '直播订阅' }),
+        { name: name || '直播订阅', url: '' }
+      );
+    } else {
+      normalized = cfgmod.normalizeConfig({
+        name: name || '直播订阅',
+        sites: [],
+        lives: [{ name: name || '直播订阅', url: parts.url }],
+      }, { name: name || '直播订阅', url: finalUrl });
+    }
   } else {
     const json = cfgmod.parseConfigText(raw, { key: urlKey, name: name || '配置' });
     normalized = cfgmod.normalizeConfig(json, { name: name || '配置', url: finalUrl });
@@ -1227,7 +1278,20 @@ async function handleApi(req, res, u) {
     const idx = Number(liveMatch[1]);
     const item = (cfg && cfg.lives ? cfg.lives[idx] : null) || null;
     if (!item) return sendJson(res, 404, { ok: false, error: '直播源不存在' });
+    // Native 老格式：频道列表内联在配置里（channels），不需要网络请求
+    if (Array.isArray(item.channels) && item.channels.length) {
+      const channels = item.channels.map((c) => ({ name: c.name, url: c.url, urls: c.urls || [c.url] }));
+      return sendJson(res, 200, {
+        ok: true,
+        name: item.name || '直播',
+        groups: [{ name: item.name || '直播', channels }],
+        total: channels.length,
+      });
+    }
     let target = String(item.url || '').trim();
+    if (/^proxy:\/\//i.test(target)) {
+      return sendJson(res, 400, { ok: false, error: '该直播源由 spider 本地代理生成列表，当前版本暂不支持，请换用其他直播源' });
+    }
     if (target && !/^https?:\/\//i.test(target) && cfg.url) {
       try {
         target = new URL(target, cfg.url).toString();

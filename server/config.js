@@ -528,31 +528,46 @@ function isLiveListText(raw) {
     if (raw.includes(0)) return false;
   }
   const s = String(raw || '').replace(/^\uFEFF/, '').trim();
+  // JSON 配置的 rules 里常带 #EXTINF 去广告正则与 https 地址；必须以结构起始字符先排除，
+  // 否则会被下面的 #EXTINF 规则误判成直播列表（社区客户端真实踩过的坑）
+  if (/^[{[]/.test(s) && /^[{[]/.test(stripComments(s).trim())) return false;
   if (/^#EXTM3U\b/i.test(s)) return true;
   if (/^#EXTINF\b/im.test(s) && /^https?:\/\//im.test(s)) return true;
   const lines = s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   if (lines.length >= 2 && !/^[{[]/.test(s)) {
-    const withUrl = lines.filter((l) => /^[^#]*https?:\/\/\S+/i.test(l)).length;
+    // 只认「频道名,地址」形态；纯裸 URL 列表是影视仓多仓 TXT，不是直播列表
+    const withUrl = lines.filter((l) => /^[^#].*,\s*https?:\/\/\S+/i.test(l)).length;
     if (withUrl >= 2) return true;
   }
   return false;
 }
 
-/** 把 m3u / 纯文本直播列表解析为配置对象（内联粘贴场景） */
+/** 纯 URL 行文本（影视仓多仓 TXT：每行一个单仓配置地址） */
+function isUrlDepotText(raw) {
+  const s = String(raw || '').replace(/^\uFEFF/, '').trim();
+  if (!s || /^[{[]/.test(s)) return false;
+  const lines = s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (lines.length < 2) return false;
+  if (lines.some((l) => /^#/.test(l) || /[,\s]/.test(l))) return false;
+  return lines.every((l) => /^https?:\/\/\S+$/i.test(l));
+}
+
+/** 把 m3u / 纯文本直播列表解析为配置对象（内联粘贴 / 直接导入 .m3u 场景） */
 function parseLiveListText(raw, name) {
   const groups = live.parseLiveText(String(raw || ''));
-  const lives = [];
+  const channels = [];
   for (const g of groups) {
     for (const c of g.channels || []) {
-      lives.push({
-        name: c.name,
-        url: c.url,
-        ua: String((c.headers && c.headers['User-Agent']) || ''),
-      });
+      if (/^https?:\/\//i.test(c.url || '')) channels.push({ name: c.name, url: c.url });
     }
   }
-  if (!lives.length) throw new Error('直播列表里没有解析到频道');
-  return { name: name || '直播列表', sites: [], lives: lives.slice(0, 1000) };
+  if (!channels.length) throw new Error('直播列表里没有解析到频道');
+  // 所有频道收进同一个 Native 格式直播源，而不是每个频道单独当一个直播源
+  return {
+    name: name || '直播列表',
+    sites: [],
+    lives: [{ name: name || '直播列表', url: '', channels: channels.slice(0, 5000) }],
+  };
 }
 
 function parseConfigText(raw, opts) {
@@ -563,6 +578,10 @@ function parseConfigText(raw, opts) {
   if (!source) throw new Error('配置内容为空');
 
   // 0. m3u / m3u8 / 纯文本直播订阅
+  if (isUrlDepotText(source)) {
+    const urls = source.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    return { urls: urls.map((u, i) => ({ name: `线路 ${i + 1}`, url: u })) };
+  }
   if (isLiveListText(source)) return parseLiveListText(source, opts && opts.name);
 
   // 1. 明文（先严格，再宽松）
@@ -679,6 +698,43 @@ function normalizeHeaderHost(host) {
   return h;
 }
 
+/** TVBox Native 直播 URL 用 `$` 后缀携带源名（如 http://xxx$源A），播放地址只取 `$` 之前 */
+function stripSourceName(u) {
+  const s = String(u || '').trim();
+  const i = s.indexOf('$');
+  return i > 0 ? s.slice(0, i).trim() : s;
+}
+
+/**
+ * 直播源归一化：同时兼容 FongMi 新格式（{name, url, type, ua, epg}）与
+ * Native 老格式（数组每项即一个分组：{group, channels:[{name, urls:['http://x$源A', ...]}]}）。
+ * 此前只保留 name/url，Native 格式的 channels 全部丢失，导致这类配置的直播页为空。
+ */
+function normalizeLiveItem(l, i) {
+  const item = {
+    name: String(l.name || l.group || `直播 ${i + 1}`),
+    url: String(l.url || '').trim(),
+    ua: String(l.ua || ''),
+    type: l.type !== undefined && l.type !== null && l.type !== '' ? Number(l.type) : null,
+  };
+  if (Array.isArray(l.channels)) {
+    const channels = [];
+    for (const ch of l.channels) {
+      if (!ch || typeof ch !== 'object') continue;
+      const cname = String(ch.name || '').trim() || '未命名频道';
+      const rawUrls = Array.isArray(ch.urls) ? ch.urls : ch.url ? [ch.url] : [];
+      const urls = rawUrls
+        .map((u) => String(u || '').trim())
+        .filter((u) => /^https?:\/\//i.test(u) || /^proxy:\/\//i.test(u))
+        .map(stripSourceName);
+      if (!urls.length) continue;
+      channels.push({ name: cname, url: urls[0], urls });
+    }
+    if (channels.length) item.channels = channels;
+  }
+  return item;
+}
+
 function normalizeSite(site, index, configUrl = '') {
   const kind = detectSiteKind(site);
   const header = cleanHeaderObject(site.header || site.headers);
@@ -690,7 +746,7 @@ function normalizeSite(site, index, configUrl = '') {
     name: String(site.name || site.key || `站点 ${index + 1}`),
     api: String(site.api || ''),
     ext: typeof site.ext === 'string' ? site.ext : site.ext ? JSON.stringify(site.ext) : '',
-    jar: String(site.jar || '').split(';md5;')[0].trim(),
+    jar: String(site.jar || '').trim(),
     configUrl: String(configUrl || ''),
     kind,
     supported: SUPPORTED_KINDS.has(kind),
@@ -747,12 +803,9 @@ function normalizeConfig(json, meta = {}) {
 
   const livesRaw = Array.isArray(json.lives) ? json.lives : Array.isArray(json.live) ? json.live : [];
   const lives = livesRaw
-    .filter((l) => l && typeof l === 'object')
-    .map((l, i) => ({
-      name: String(l.name || `直播 ${i + 1}`),
-      url: String(l.url || ''),
-      ua: String(l.ua || ''),
-    }));
+    .map((l, i) => (typeof l === 'string' ? { name: `直播 ${i + 1}`, url: l.trim() } : l && typeof l === 'object' ? l : null))
+    .filter(Boolean)
+    .map((l, i) => normalizeLiveItem(l, i));
 
   // 广告域名：ads 与部分配置里的 parseAds 都参与过滤
   const ads = Array.from(new Set([...strArray(json.ads), ...strArray(json.parseAds)]));
@@ -796,7 +849,8 @@ function normalizeConfig(json, meta = {}) {
   return {
     name: meta.name || String(json.name || '未命名配置'),
     configUrl,
-    spider: String(json.spider || '').split(';md5;')[0].trim(),
+    // 保留 ;md5; / ;sha256; 校验声明，由 java-bridge 在下载时解析并校验完整性
+    spider: String(json.spider || '').trim(),
     sites,
     lives,
     parses,
@@ -819,4 +873,4 @@ function normalizeConfig(json, meta = {}) {
   };
 }
 
-module.exports = { parseConfigText, normalizeConfig, isLiveListText, parseLiveListText };
+module.exports = { parseConfigText, normalizeConfig, isLiveListText, isUrlDepotText, parseLiveListText };

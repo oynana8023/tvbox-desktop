@@ -1,7 +1,7 @@
 {
   "name": "tvbox-desktop",
   "productName": "TVBox Desktop",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "兼容 TVBox / CatVod 配置格式的桌面客户端：宽松解析、进程池隔离的 JS/JAR/CSP/PY 蜘蛛运行时、应用内运行日志（一键复制/清除）、worker 崩溃自愈、本地 token 鉴权、ESLint + 一键门禁、哔哩哔哩风格界面与播放器",
   "main": "electron/main.js",
   "private": true,

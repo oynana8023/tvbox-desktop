@@ -4,7 +4,8 @@
     1. node --check   遍历 server/ electron/ web/（不含 vendor 与压缩产物）
     2. ESLint         npm run lint，要求 0 error 0 warning
     2b. 前端装配      build-web --check，web/app.js 与 web/src 逐字节一致
-    2c. 单元自检      unit-smoke.js（37 用例：curl 解析 / logger / config / live / 内部函数等）
+    2c. 单元自检      unit-smoke.js（纯函数与关键回归点）
+    2d. 打包配置防回退 asarUnpack 必含 node_modules / server/runtime / http / cms
     3. 接口冒烟       独立数据目录启动 :17893 实例 → api-smoke.py
     4. 引擎专项       独立数据目录启动 :17890 实例 → engine-smoke.py（15 用例）
 
@@ -127,6 +128,18 @@ def main():
         if not okline or ' 0/' in okline:
             raise StepFail('单元自检未全过：' + ' / '.join(lines[-3:]))
         mark_step('单元自检 unit-smoke', True, okline.strip(), time.time() - t0)
+
+        # 2d. 打包配置防回退（v0.13.1 事故：worker 纯 Node 模式读不了 app.asar，
+        #     依赖未解包会启动即崩；这里静态保证关键解包项不被误删）
+        t0 = time.time()
+        import json as _json
+        pkg = _json.load(open(os.path.join(ROOT, 'package.json'), encoding='utf-8'))
+        unpack = (pkg.get('build') or {}).get('asarUnpack') or []
+        need = ['node_modules/**', 'server/runtime/**/*', 'server/http.js', 'server/cms.js']
+        missing = [n for n in need if not any(n == u or n.rstrip('*') == u.rstrip('*') for u in unpack)]
+        if missing:
+            raise StepFail(f'package.json build.asarUnpack 缺少关键项：{missing}（worker 在打包版会启动即崩）')
+        mark_step('打包配置防回退', True, 'asarUnpack 含 node_modules + server/runtime + http/cms', time.time() - t0)
 
         # 3. 接口冒烟 :17893
         t0 = time.time()

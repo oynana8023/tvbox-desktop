@@ -80,10 +80,35 @@ function ensureDirs() {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 }
 
+/** 拆分 spider/jar 地址中的校验声明：`url;md5;xxxx` 或 `url;sha256;xxxx`（TVBox 生态写法） */
+function splitJarSpec(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(.*?);(md5|sha256);([0-9a-fA-F]+)\s*$/i);
+  if (!m) return { url: s, algo: '', hash: '' };
+  return { url: m[1].trim(), algo: m[2].toLowerCase(), hash: m[3].toLowerCase() };
+}
+
+function fileDigest(file, algo) {
+  const h = crypto.createHash(algo);
+  h.update(fs.readFileSync(file));
+  return h.digest('hex');
+}
+
+/** 按声明校验本地 jar（无声明时直接通过） */
+function verifyFile(file, spec) {
+  if (!spec || !spec.hash || !spec.algo) return true;
+  try {
+    return fileDigest(file, spec.algo) === spec.hash;
+  } catch (_) {
+    return false;
+  }
+}
+
 /** 取得可运行的 JVM jar 路径（自动下载并转换 dex） */
 async function ensureJar(rawUrl) {
   ensureDirs();
-  const clean = String(rawUrl || '').split(';md5;')[0].trim();
+  const spec = splitJarSpec(rawUrl);
+  const clean = spec.url;
   if (!clean) throw new Error('未配置 spider.jar');
   const hash = crypto.createHash('sha1').update(clean).digest('hex').slice(0, 16);
   const cachePath = path.join(CACHE_DIR, `jar-${hash}.jar`);
@@ -91,10 +116,24 @@ async function ensureJar(rawUrl) {
 
   let srcPath = null;
   if (/^https?:\/\//i.test(clean)) {
-    if (!fs.existsSync(cachePath) || fs.statSync(cachePath).size < 100) {
+    let needFetch = !fs.existsSync(cachePath) || fs.statSync(cachePath).size < 100;
+    // 配置带校验值时：本地缓存与声明不符也要重下（源站更新或缓存损坏）
+    if (!needFetch && spec.hash && !verifyFile(cachePath, spec)) needFetch = true;
+    if (needFetch) {
       const r = await requestText(clean, { timeout: 25000 });
       if (r.status >= 400 || !r.body || r.body.length < 100) throw new Error(`下载 spider.jar 失败 (HTTP ${r.status})`);
-      fs.writeFileSync(cachePath, r.body);
+      const tmpPath = cachePath + '.download';
+      fs.writeFileSync(tmpPath, r.body);
+      if (spec.hash && !verifyFile(tmpPath, spec)) {
+        try { fs.unlinkSync(tmpPath); } catch (_) {}
+        throw new Error(
+          `spider.jar 校验失败（${spec.algo} 声明值 ${spec.hash.slice(0, 12)}… 与下载内容不符），` +
+          '源站文件可能已更新或下载被拦截；请刷新订阅或稍后重试'
+        );
+      }
+      fs.renameSync(tmpPath, cachePath);
+      // jar 内容变化后旧的字节码转换结果必须作废
+      try { if (fs.existsSync(jvmPath)) fs.unlinkSync(jvmPath); } catch (_) {}
     }
     srcPath = cachePath;
   } else if (clean.startsWith('file://')) {
@@ -224,4 +263,4 @@ async function callPython(pyUrl, ext, siteKey, action, args = []) {
   return data || {};
 }
 
-module.exports = { findJava, findPython, ensureJar, callJar, callPython, runtimeStatus, CACHE_DIR };
+module.exports = { findJava, findPython, ensureJar, callJar, callPython, runtimeStatus, splitJarSpec, verifyFile, CACHE_DIR };

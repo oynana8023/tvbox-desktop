@@ -6,11 +6,11 @@
 
 **一个好看、好用、够稳的 TVBox / CatVod 桌面客户端**
 
-[![Version](https://img.shields.io/badge/version-0.13.1-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
+[![Version](https://img.shields.io/badge/version-0.14.0-fb7299?style=for-the-badge)](https://github.com/oynana8023/tvbox-desktop/releases)
 [![Electron](https://img.shields.io/badge/Electron-45-00aeec?style=for-the-badge)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-8b949e?style=for-the-badge)](./package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950?style=for-the-badge)](./LICENSE)
-[![Tests](https://img.shields.io/badge/ci-47%20unit%20%2B%20145%20api%20%2B%2015%20engine-2da44e?style=for-the-badge)](./docs/ci-local.md)
+[![Tests](https://img.shields.io/badge/ci-52%20unit%20%2B%20151%20api%20%2B%2015%20engine-2da44e?style=for-the-badge)](./docs/ci-local.md)
 
 > 和 TVBox 一样，它只是一个**播放器外壳**：负责读懂配置、适配采集接口、测速换源、拦截广告、流畅播放。
 > **不内置任何影视内容，也不捆绑任何订阅源**——只导入你自己信任的合法配置。
@@ -61,12 +61,12 @@
 
 ### 1. 获取程序
 
-从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.13.1` 安装包：
+从 [Releases](https://github.com/oynana8023/tvbox-desktop/releases) 下载 `v0.14.0` 安装包：
 
 | 文件 | 说明 |
 | --- | --- |
-| `TVBox-Desktop-Setup-0.13.1.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
-| `TVBox-Desktop-0.13.1-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
+| `TVBox-Desktop-Setup-0.14.0.exe` | Windows x64 安装版，可自定义安装目录、创建桌面与开始菜单快捷方式 |
+| `TVBox-Desktop-0.14.0-portable-win-x64.zip` | Windows x64 便携版，解压即用，删目录即卸载 |
 
 > 无需安装 Node.js。HLS / FLV 播放库与 drpy2 JS 引擎已内置；使用 `csp_*` / `.jar` 蜘蛛需要本机 JRE 8+，使用 `.py` 蜘蛛需要 Python 3 + `requests`。
 > 程序未做代码签名，Windows SmartScreen 提示时点「更多信息 → 仍要运行」。
@@ -182,18 +182,18 @@ python3 scripts/soak-test.py      # 内存与进程长跑观测
 npm run pack:win              # 打包 Windows x64（NSIS + zip）
 ```
 
-当前门禁：**单元 47/47 · 接口 145/145 · 引擎 15/15 · UI 13/13**，Electron 实机与打包版验证通过，详见 [docs/ci-local.md](docs/ci-local.md)、[docs/v0.13-self-check.md](docs/v0.13-self-check.md) 与 [docs/v0.13-recheck.md](docs/v0.13-recheck.md)。
+当前门禁：**单元 52/52 · 接口 151/151 · 引擎 15/15 · UI 13/13**，Electron 实机与打包版验证通过，详见 [docs/ci-local.md](docs/ci-local.md)、[docs/v0.13-self-check.md](docs/v0.13-self-check.md) 与 [docs/v0.13-recheck.md](docs/v0.13-recheck.md)。
 
 ---
 
-## 📦 发行版 v0.13.1
+## 📦 发行版 v0.14.0
 
 | 产物 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `TVBox-Desktop-Setup-0.13.1.exe` | 119,973,216 | `5c68dd202884c5fe7b51d7bc715ea87e39a1915a0ec83b48dfe124690b3c622f` |
-| `TVBox-Desktop-0.13.1-portable-win-x64.zip` | 148,945,971 | `fe60fc82f998d909ca993e049f900c8b487ebf24d10eed5287a22cea6736cdab` |
+| `TVBox-Desktop-Setup-0.14.0.exe` | 119,975,646 | `f621dae8287e5de4fbda2d6385274f4b887fb976b6eb057ebc8f5e750f361162` |
+| `TVBox-Desktop-0.14.0-portable-win-x64.zip` | 148,948,838 | `dab1e6f2dbe143666e95271b330a12d208db3ffa9a303dfd183aab7fea2a899f` |
 
-v0.13.1 修复打包版蜘蛛 worker 启动崩溃，v0.13.0 为全量逐行审计修复版，完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+v0.14.0 为兼容性审计版（Native 直播 / 多仓 TXT / jar 校验 / 本地订阅 / 打包态防回归），完整变更见 [CHANGELOG.md](CHANGELOG.md) 与 [docs/compat-audit.md](docs/compat-audit.md)。
 
 ---
 

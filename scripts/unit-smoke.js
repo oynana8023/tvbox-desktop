@@ -40,6 +40,7 @@ const cms = require(ROOT + '/server/cms');
 const live = require(ROOT + '/server/live');
 const httpMod = require(ROOT + '/server/http');
 const spider = require(ROOT + '/server/spider');
+const jb = require(ROOT + '/server/runtime/java-bridge');
 const { _internals } = require(ROOT + '/server/index');
 
 /* 沙箱 CI 环境的透明代理会拦截 curl/python 对本机随机端口的回环请求，
@@ -498,9 +499,10 @@ async function main() {
     const j = cfgmod.parseConfigText(m3u);
     const n = cfgmod.normalizeConfig(j);
     eq(n.sites.length, 0);
-    eq(n.lives.length, 2);
-    eq(n.lives[0].name, 'CCTV1');
-    eq(n.lives[1].url, 'http://a/2.m3u8');
+    eq(n.lives.length, 1);
+    eq(n.lives[0].channels.length, 2);
+    eq(n.lives[0].channels[0].name, 'CCTV1');
+    eq(n.lives[0].channels[1].url, 'http://a/2.m3u8');
   });
   t('U12d 识别纯文本频道列表，不误判普通文本', () => {
     ok(cfgmod.isLiveListText('CCTV1,http://a/1.m3u8\n湖南卫视,http://a/2.m3u8'));
@@ -509,6 +511,64 @@ async function main() {
   });
   t('U12e Buffer 形式的 m3u 订阅也能识别', () => {
     ok(cfgmod.isLiveListText(Buffer.from('#EXTM3U\n#EXTINF:-1,台A\nhttp://a/1.m3u8\n')));
+  });
+
+  /* U13 Native 直播格式 / JSON 不被误判 / sha256 蜘蛛校验声明 */
+  console.log('[U13] Native 直播格式、JSON 防误判、jar 校验声明');
+  t('U13a 含 #EXTINF 去广告正则的 JSON 不被误判为 m3u', () => {
+    const json = '{\n  "rules": [{"hosts":["a.com"],"regex":["#EXT-X-DISCONTINUITY\\r*\\n*#EXTINF:.*"]}],\n  "sites": [{"key":"s1","name":"站","type":1,"api":"https://a.com/api.php/provide/vod/"}]\n}';
+    ok(!cfgmod.isLiveListText(json), 'JSON 被误判为 m3u');
+    const n = cfgmod.normalizeConfig(cfgmod.parseConfigText(json));
+    eq(n.sites.length, 1);
+    eq(n.rules.length, 1);
+  });
+  t('U13b Native 直播格式保留 channels 并剥离 $ 源名', () => {
+    const cfg = {
+      sites: [],
+      lives: [{
+        group: '央视',
+        channels: [
+          { name: 'CCTV-1', urls: ['http://a/1.m3u8$源A', 'http://b/1.m3u8$源B'] },
+          { name: '坏频道', urls: ['ftp://x/1'] },
+          { name: 'CCTV-2', url: 'http://a/2.m3u8' },
+        ],
+      }],
+    };
+    const n = cfgmod.normalizeConfig(cfg);
+    eq(n.lives.length, 1);
+    eq(n.lives[0].name, '央视');
+    eq(n.lives[0].channels.length, 2, '应跳过无 http 地址的频道');
+    eq(n.lives[0].channels[0].url, 'http://a/1.m3u8');
+    eq(n.lives[0].channels[0].urls.length, 2);
+    eq(n.lives[0].channels[1].url, 'http://a/2.m3u8');
+  });
+  t('U13c spider 字段保留 ;sha256; 校验声明且可正确拆分', () => {
+    const hash = 'a'.repeat(64);
+    const n = cfgmod.normalizeConfig({ spider: `http://x/s.jar;sha256;${hash}`, sites: [] });
+    eq(n.spider, `http://x/s.jar;sha256;${hash}`);
+    const spec = jb.splitJarSpec(n.spider);
+    eq(spec.url, 'http://x/s.jar');
+    eq(spec.algo, 'sha256');
+    eq(spec.hash, hash);
+    const legacy = jb.splitJarSpec('http://x/s.jar;md5;0123456789abcdef0123456789abcdef');
+    eq(legacy.url, 'http://x/s.jar');
+    eq(legacy.algo, 'md5');
+    eq(jb.splitJarSpec('http://x/s.jar').url, 'http://x/s.jar');
+  });
+  t('U13d 内联 m3u 转为一个 Native 直播源而非每频道一个源', () => {
+    const j = cfgmod.parseConfigText('#EXTM3U\n#EXTINF:-1,A\nhttp://a/1.m3u8\n#EXTINF:-1,B\nhttp://a/2.m3u8\n');
+    eq(j.lives.length, 1);
+    eq(j.lives[0].channels.length, 2);
+  });
+  t('U13e 多仓 TXT（每行一个地址）识别为 depot 而非直播列表', () => {
+    const txt = 'https://a.example/cfg1.json\nhttps://b.example/cfg2.json\n';
+    ok(!cfgmod.isLiveListText(txt), '多仓 TXT 被误判为直播列表');
+    ok(cfgmod.isUrlDepotText(txt), '未识别多仓 TXT');
+    const j = cfgmod.parseConfigText(txt);
+    ok(Array.isArray(j.urls) && j.urls.length === 2, '未按多仓解析');
+    const n = cfgmod.normalizeConfig(j);
+    eq(n.kind, 'depot');
+    eq(n.depots.length, 2);
   });
 
   /* 收尾：关闭测试 server 与蜘蛛池 */

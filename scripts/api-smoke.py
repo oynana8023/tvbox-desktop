@@ -613,6 +613,27 @@ def main():
         check('L3 无地址的直播项 400', code == 400, code)
         code, j = js('GET', '/api/live/99')
         check('L4 不存在的直播项 404', code == 404, code)
+        # Native 老格式直播（channels 内联在配置里）与 proxy:// 明确归因
+        native_cfg = {
+            'sites': [],
+            'lives': [
+                {'group': '原生分组', 'channels': [
+                    {'name': '原生台一', 'urls': [MOCK + '/live1.m3u8$线路A', MOCK + '/live2.m3u8$线路B']},
+                    {'name': '原生台二', 'url': MOCK + '/live2.m3u8'},
+                ]},
+                {'name': '代理直播', 'url': 'proxy://do=live&type=txt&ext=abc'},
+            ],
+        }
+        code, j = js('POST', '/api/configs', json={'text': json.dumps(native_cfg, ensure_ascii=False), 'name': 'Native 直播'})
+        check('L5 Native 直播配置导入 200', code == 200 and len((j.get('config') or {}).get('lives') or []) == 2, j.get('error'))
+        code, j = js('GET', '/api/live/0')
+        chans = ((j.get('groups') or [{}])[0].get('channels') or [])
+        check('L5b Native 直播内联频道直接返回且剥离 $ 源名',
+              code == 200 and j.get('total') == 2 and chans[0].get('url') == MOCK + '/live1.m3u8'
+              and len(chans[0].get('urls') or []) == 2 and chans[1].get('name') == '原生台二',
+              (code, j.get('total'), chans[:1]))
+        code, j = js('GET', '/api/live/1')
+        check('L6 proxy:// 直播源给出明确不支持说明', code == 400 and 'spider' in (j.get('error') or ''), (code, j.get('error')))
 
         # ---------------- 收尾 ----------------
         clean_all()
@@ -665,6 +686,19 @@ def main():
         check('O9b 导入后的直播源可解析出频道组', code == 200 and (j.get('total') or 0) == 2, (code, j.get('error')))
         code, j = js('POST', '/api/configs', json={'url': MOCK + '/cfg.park.html', 'name': 'O组网页'})
         check('O10 域名停放 HTML 页给出准确归因', code == 400 and '网页' in (j.get('error') or ''), (code, j.get('error')))
+        local_cfg = '/tmp/tvbox-smoke-local-src.json'
+        with open(local_cfg, 'w', encoding='utf-8') as lf:
+            json.dump({'sites': [{'key': 'l1', 'name': '本地测试站', 'type': 1, 'api': MOCK + '/cms'}]}, lf)
+        code, j = js('POST', '/api/configs', json={'url': local_cfg, 'name': '本地文件配置'})
+        check('O11 本地路径订阅文件导入 200', code == 200 and (j.get('config') or {}).get('counts', {}).get('sites') == 1, (code, j.get('error')))
+        code, j = js('POST', '/api/configs', json={'url': 'file://' + local_cfg, 'name': 'file协议配置'})
+        check('O11b file:// 本地订阅导入 200', code == 200 and (j.get('config') or {}).get('counts', {}).get('sites') == 1, (code, j.get('error')))
+        code, j = js('POST', '/api/configs', json={'url': local_cfg.replace('/tmp/', 'clan://localhost/'), 'name': 'clan协议配置'})
+        check('O11c 不存在的 clan 路径回退远程拉取并明确失败', code == 400, code)
+        try:
+            os.remove(local_cfg)
+        except OSError:
+            pass
 
         passed = sum(1 for _, ok, _ in REPORT if ok)
         total = len(REPORT)
